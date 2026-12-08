@@ -34,6 +34,28 @@ A genetic red flag requires a harmful loss-of-function association, a p-value be
 - An empty database result may reflect limited coverage. Source failures appear in caveats, and the result can retain findings and flags from other sources. Source records preserve the language and values supplied by the underlying dataset.
 - The aggregate `safety_score` and `exclusion_reason` remain null pending validation of ranking and pair-exclusion rules.
 
+### Expected output structure
+
+`assess_target_safety(target, disease=None)` returns a dictionary that can be serialized as JSON.
+
+| Field | Type and contents |
+| --- | --- |
+| `contract_version`, `agent`, `agent_version` | Strings containing the result format version (`0.3`), agent name (`safety`), and Git revision or `unknown`. |
+| `query_id`, `run_at` | Optional query ID and UTC timestamp. The scanner adapter leaves `query_id` null. |
+| `target`, `disease` | Objects with nullable fields. `target` contains `symbol` and `uniprot`. `disease` contains `name` and `efo`, where `efo` carries the supplied ontology ID. |
+| `target_id` | UniProt accession, Ensembl ID, gene symbol, or null, in that order of preference. |
+| `status` | `ok`, `empty`, or `error`. An `error` result may still include partial evidence. |
+| `safety_status` | `Concern identified`, `No concern identified`, or `Insufficient evidence`. |
+| `a3_items` | Object keyed by `phewas`, `lof`, `expression`, and `knockout`. Each item has `status` (`ok`, `empty`, or `error`), `points` (integer or null), and `evidence_ids` (array of strings). |
+| `rule_basis` | Version identifier for the component and red-flag rules. |
+| `red_flags` | Array of objects containing a `reason` string and an `evidence_ids` array. |
+| `findings` | Object containing `burden_associations`, `manual_genetic`, and `mouse_phenotypes` arrays and `constraint` and `expression` objects. |
+| `evidence` | Array of objects containing `id`, `claim`, `value`, `unit`, `direction`, `counts_toward`, and `source`. The source object contains `database`, `version`, `url`, `query`, and `retrieved_at`. Curated literature also has `strength`. |
+| `caveats` | Array of strings describing assumptions, gaps, and source failures. |
+| `safety_score`, `exclusion_reason` | Both currently null. |
+
+When validation or assembly fails before components are assembled, `a3_items` and `rule_basis` may be absent. The adapter still returns `findings: {}` and `red_flags: []`. The JSON CLI emits the runner result before the adapter adds `target_id`, `safety_status`, `safety_score`, and `exclusion_reason`.
+
 ## Regression cases from the original handoff
 
 - **PCSK9** exercises manual evidence and conflicting findings. The curated diabetes signals include a reference to FOURIER (PMID 28927706). Contradicted rows remain visible without a phenome-wide deduction.

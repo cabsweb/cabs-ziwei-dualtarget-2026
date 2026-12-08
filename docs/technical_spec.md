@@ -1,0 +1,121 @@
+# Technical specification
+
+Working data structure and function inventory from the project discussion. Exact source schemas, implementation interfaces, numerical thresholds and ranking weights are not finalized.
+
+## Data structures
+
+| Record               | Fields                                                                                                                                                                                               |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cancer               | cancer_id, name, ontology_id, aliases                                                                                                                                                                |
+| Cell model           | model_id, name, cancer_id, DepMap_id                                                                                                                                                                 |
+| Target               | gene_symbol, HGNC_id, UniProt_id, aliases                                                                                                                                                            |
+| Pair                 | pair_id, target_a, target_b, cancer_id                                                                                                                                                               |
+| Synergy evidence     | pair_id, cancer_type, cell_line, synergy_score, score_method, confidence_score, p_value, evidence_type, cancer_match, source_database, pmid_doi                                                      |
+| Target safety        | target_id, safety_score, red_flags, safety_status, findings, severity, evidence_source, reference, exclusion_reason                                                                                  |
+| Compound             | compound_id, compound_name, SMILES, InChIKey, modality, availability, supplier, catalogue_id, synthesis_reference                                                                                    |
+| Degradation evidence | compound_id, target_id, E3_ligase, DC50, DC50_unit, Dmax, cell_line, reference, source_database                                                                                                      |
+| Specificity          | target_id, cancer_id, median_dependency_selected, median_dependency_other, dependency_delta, common_essential, tumour_expression, normal_expression, expression_unit, expression_fold_change, source |
+| Literature evidence  | pair_id, query, search_date, publication_id, title, evidence_category, finding, source_url                                                                                                           |
+| Pair assessment      | pair_id, safety_status, coverage, compound_ids_a, compound_ids_b, research_maturity, novelty_status, category, flags, score, evidence_references                                                     |
+
+A–B and B–A represent the same unordered pair. Preserve separate experiments, avoid counting duplicated records from multiple databases as independent evidence. A compound may have multiple targets and activity measurements. Distinguish E3 recruiters from degraded substrates.
+
+## Functions
+
+Names describe the proposed functions; no implementation exists in this specification.
+
+| Function                     | Input                            | Output                                                                          |
+| ---------------------------- | -------------------------------- | ------------------------------------------------------------------------------- |
+| resolve_cancer               | Cancer name                      | Standardized cancer and relevant cell models                                    |
+| search_synlethdb             | Cancer                           | Candidate pairs and evidence                                                    |
+| search_combinatorial_crispr  | Cancer/cell models               | Direct genetic interaction records                                              |
+| search_sl_benchmark          | Cancer                           | Supplementary labelled pairs                                                    |
+| search_paralog_benchmarks    | Cancer                           | Supplementary genetic interaction records                                       |
+| resolve_targets              | Target identifiers               | Standard gene and protein identifiers                                           |
+| merge_synergy                | Evidence records                 | Deduplicated pairs with supporting records                                      |
+| assess_target_safety         | Target, optional disease        | Component scores, screening status, genetic red flags and supporting evidence   |
+| filter_unsafe_pairs          | Pairs and safety results         | Remaining pairs, excluded pairs and reasons; exclusion rule pending user review |
+| find_degraders               | Safety-screened target           | Existing glue and PROTAC records                                                |
+| find_dual_degraders          | Safety-screened pair             | Existing single compounds targeting both proteins                               |
+| classify_coverage            | Individual degrader results      | Both, one, neither or unknown                                                   |
+| assess_specificity           | Target and cancer                | DepMap and HPA evidence                                                         |
+| search_literature            | Pair, compounds and aliases      | Combination, conjugation and degradation literature                             |
+| classify_maturity            | Literature evidence              | Prior research status                                                           |
+| assess_compound_availability | Compound                         | Known structure, supplier or reported synthesis                                 |
+| classify_candidates          | Pair evidence                    | Categories A–G (see workflow.md)                                                |
+| rank_pairs                   | Eligible candidates and evidence | Ranked research opportunities                                                   |
+| run_screen                   | Cancer query                     | Final report with source references                                             |
+
+Execution order: synergy retrieval → identifier mapping → safety assessment → apply safety exclusion rule (pending definition) → degrader lookup → specificity → novelty/conjugation literature → classify/rank/report. No degrader lookup for pairs excluded on safety grounds.
+
+## Variables and evidence definitions
+
+| Variable          | Meaning                                                                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| synergy_score     | Source-specific measured genetic or pharmacological interaction                                                                                          |
+| confidence_score  | Credibility of evidence; not necessarily synergy strength                                                                                                |
+| evidence_type     | Direct double perturbation, inferred dependency, pharmacological synergy, prediction                                                                     |
+| cancer_match      | Direct, indirect, unknown                                                                                                                                |
+| safety_score      | Aggregate target safety score reserved for future validation and currently null                                                                          |
+| red_flags         | Harmful genetic associations meeting the lethal-phenotype and significance criteria                                                                     |
+| safety_status     | Concern identified, no concern identified, insufficient evidence                                                                                         |
+| coverage          | Both, one, neither, unknown                                                                                                                              |
+| modality          | Molecular glue, PROTAC, hybrid                                                                                                                           |
+| availability      | Commercially available, reported synthesis, unknown                                                                                                      |
+| research_maturity | Individual degraders only; simultaneous targeting proposed; combination tested; conjugation investigated; dual degrader validated; extensive development |
+| novelty_status    | Prior work found, no relevant work identified, insufficient search                                                                                       |
+
+### Quantitative measures discussed
+
+- Genetic synergy (illustrative multiplicative model): expected viability = V_A × V_B; synergy = expected viability − V_AB. Use compatible control-normalized measurements; prefer original study scores.
+- Dependency specificity: median gene effect in other cancers − median gene effect in selected cancer. Positive values indicate stronger relative dependency in selected cancer.
+- Expression specificity: log2((tumour expression + epsilon)/(normal expression + epsilon)), using comparable measurement units and normalization.
+- DC50: concentration required for 50% degradation under the reported assay conditions; Dmax: maximum measured degradation.
+
+### Notes
+
+Numerical ranking weights are not finalized. Do not interpret missing evidence as evidence of safety or novelty.
+
+## Project structure
+
+The tree shows the current checkout and the proposed pipeline files. Entries marked **planned** are proposed.
+
+```text
+dualtarget/
+  .gitignore
+  app.py                  # Planned
+  config.yaml             # Planned
+  README.md               # Planned
+  requirements.txt
+  data/
+    raw/
+      CRISPR_scan.xlsx
+      genetic_safety_manual.csv
+  docs/
+    safety_checker.md
+    technical_spec.md
+    workflow.md
+  tools/
+    identifiers.py        # Scanner-facing target resolution
+    idmap.py              # Shared protein and disease resolver
+    adapters/
+      crispr.py           # Planned
+      degraders.py        # Planned
+      depmap.py           # Planned
+      hpa.py              # Planned
+      literature.py       # Planned
+      safety.py           # Scanner-facing target safety assessment
+      synlethdb.py        # Planned
+    pipeline.py           # Planned
+    schemas.py            # Planned
+    scoring.py            # Planned
+    synergy.py            # Planned
+    safety/
+      fetch_genetics.py   # Source queries and normalization
+      judge.py            # Component scoring and genetic red flags
+      run_for_targetcheckup.py
+  tests/                  # Planned
+    fixtures/             # Planned
+  tmp/
+    AGENTS.md             # Local agent rules alongside temporary scripts
+```
