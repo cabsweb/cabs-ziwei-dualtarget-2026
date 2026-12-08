@@ -1,27 +1,22 @@
-"""Fetch genetic safety evidence. This module never judges (see judge.py).
-
-gnomAD is called through OpenCausal's tool, never copied (decision 0001).
-"""
+"""Fetch genetic safety evidence without applying scoring rules."""
 
 import datetime
-import pathlib
-import sys
 import time
 
 import requests
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-OPENCAUSAL = ROOT / "agents" / "OpenCausal"
-if str(OPENCAUSAL) not in sys.path:
-    sys.path.insert(0, str(OPENCAUSAL))
-
-from tools.gnomad import get_gnomad_constraint  # noqa: E402
-
-GNOMAD_VERSION = (
-    "gnomAD v4.1.x（接口不返回版本号；LOEUF 跟 v4.1.1 百分位表对得上）"
-)
-GNOMAD_QUERY = "gene_symbol={symbol}, reference_genome=GRCh38"
-GNOMAD_RETRY_SLEEP = 1.0
+GNOMAD_API = "https://gnomad.broadinstitute.org/api"
+GNOMAD_VERSION = "GRCh38 constraint (release unspecified by API)"
+_GNOMAD_QUERY = """
+query($symbol: String!) {
+  gene(gene_symbol: $symbol, reference_genome: GRCh38) {
+    gene_id
+    gnomad_constraint {
+      pLI obs_lof exp_lof oe_lof oe_lof_lower oe_lof_upper mis_z lof_z
+    }
+  }
+}
+"""
 
 OT_API = "https://api.platform.opentargets.org/api/v4/graphql"
 OT_VERSION = "Open Targets 26.09"
@@ -120,79 +115,30 @@ def _now() -> str:
 
 
 def gnomad(symbol: str) -> dict:
-    """Fetch gnomAD constraint metrics for one gene.
-
-    Parameters
-    ----------
-    symbol : str
-        HGNC gene symbol, case-insensitive. An unknown symbol yields
-        ``found: False`` rather than an error.
-
-    Returns
-    -------
-    dict
-        On success: ``found``, ``gene_symbol``, ``pLI``, ``LOEUF``,
-        ``LOEUF_percentile``, ``oe_lof``, ``obs_lof``, ``exp_lof``,
-        ``mis_z``, ``lof_z``, ``version``, ``url``, ``query`` and
-        ``retrieved_at``. On failure: an ``error`` key and no ``found``
-        key, so callers must test ``"error"`` first.
-
-    Notes
-    -----
-    The OpenCausal tool's ``interpretation`` field is deliberately
-    dropped: it applies the retired v2 threshold (LOEUF < 0.35), while
-    this agent bins the raw LOEUF with its own constants in judge.py.
-    A failed call is retried once after ``GNOMAD_RETRY_SLEEP`` seconds,
-    because rapid successive requests were observed to return non-JSON
-    (appendix 2.1).
-    """
-    retrieved_at = _now()
-    if not symbol or not str(symbol).strip():
-        return {"error": "gene symbol is empty", "retrieved_at": retrieved_at}
-
-    symbol = str(symbol).strip()
-    raw = get_gnomad_constraint(symbol)
-    if "error" in raw and "found" not in raw:
-        time.sleep(GNOMAD_RETRY_SLEEP)
-        raw = get_gnomad_constraint(symbol)
-
-    if "error" in raw and "found" not in raw:
-        return {
-            "error": raw["error"],
-            "gene_symbol": symbol,
-            "version": GNOMAD_VERSION,
-            "query": GNOMAD_QUERY.format(symbol=symbol),
-            "retrieved_at": retrieved_at,
-        }
-
-    if not raw.get("found"):
-        return {
-            "found": False,
-            "gene_symbol": symbol,
-            "note": raw.get("note", "No gnomAD constraint data."),
-            "version": GNOMAD_VERSION,
-            "url": raw.get("url"),
-            "query": GNOMAD_QUERY.format(symbol=symbol),
-            "retrieved_at": retrieved_at,
-        }
-
-    return {
-        "found": True,
+    """Fetch gene-level constraint from gnomAD and expose LOEUF."""
+    result = {
         "gene_symbol": symbol,
-        "pLI": raw.get("pLI"),
-        "LOEUF": raw.get("LOEUF"),
-        "LOEUF_percentile": raw.get("LOEUF_percentile"),
-        "oe_lof": raw.get("oe_lof"),
-        "oe_lof_lower": raw.get("oe_lof_lower"),
-        "obs_lof": raw.get("obs_lof"),
-        "exp_lof": raw.get("exp_lof"),
-        "mis_z": raw.get("mis_z"),
-        "lof_z": raw.get("lof_z"),
         "version": GNOMAD_VERSION,
-        "url": raw.get("url"),
-        "query": GNOMAD_QUERY.format(symbol=symbol),
-        "retrieved_at": retrieved_at,
+        "url": GNOMAD_API,
+        "query": f"gene_symbol={symbol}, reference_genome=GRCh38",
+        "retrieved_at": _now(),
     }
+    if not symbol or not symbol.strip():
+        return {**result, "error": "gene symbol is empty"}
+    try:
+        body = _post_json(GNOMAD_API, {
+            "query": _GNOMAD_QUERY,
+            "variables": {"symbol": symbol.strip().upper()},
+        })
+        if body.get("errors"):
+            raise RuntimeError(str(body["errors"]))
+        gene = body["data"]["gene"] or {}
+    except (RuntimeError, KeyError, TypeError) as exc:
+        return {**result, "error": str(exc)}
+
+    constraint = gene.get("gnomad_constraint") or {}
+    loeuf = constraint.get("oe_lof_upper")
+    return {**result, **constraint, "LOEUF": loeuf, "found": loeuf is not None}
 
 
 def _post_json(url, payload, timeout=30):
