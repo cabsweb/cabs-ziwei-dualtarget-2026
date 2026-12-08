@@ -1,9 +1,7 @@
-"""③ safety judgement: pure functions, no network, no ``requests``.
+"""Pure scoring rules for protein target safety.
 
-All thresholds and mappings live in this header. Basis: 戚宝文
-《靶检 AI Agent 靶点评定规则 v1.0》 draft (2026-10-18), A3 and the safety
-red flag, plus the handoff ``docs/分工/何子崴_安全性.md`` §3. Change a value
-only when the rule owner decides, and bump ``RULE_BASIS``.
+The thresholds derive from the October 2026 draft handoff. See
+``docs/safety_checker.md`` for the rules used by this project.
 """
 
 import re
@@ -319,7 +317,20 @@ def _is_harmful(association):
 
 
 def red_flags(associations, manual_rows):
-    """Collect significant harmful associations with lethal phenotypes."""
+    """Collect significant harmful associations with lethal phenotypes.
+
+    Parameters
+    ----------
+    associations : list of dict
+        Human rare-variant burden records.
+    manual_rows : list of dict
+        Verified genetic evidence from the manual literature table.
+
+    Returns
+    -------
+    list of dict
+        The first qualifying flag and its evidence IDs, or an empty list.
+    """
     flags = []
     for row in list(associations or []) + list(manual_rows or []):
         p_value = row.get("p_value")
@@ -331,10 +342,13 @@ def red_flags(associations, manual_rows):
             and p_value < RED_FLAG_P
             and _is_harmful(row)
         ):
+            phenotype_id = lethal[0]
+            phenotype = LETHAL_PHENOTYPES[phenotype_id]
             flags.append(
                 {
                     "reason": (
-                        f"遗传代理与致命表型强关联（{lethal[0]}）"
+                        "Genetically reduced target function is associated "
+                        f"with {phenotype} ({phenotype_id})."
                     ),
                     "evidence_ids": list(row.get("evidence_ids") or []),
                 }

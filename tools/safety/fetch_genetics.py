@@ -22,7 +22,7 @@ OT_API = "https://api.platform.opentargets.org/api/v4/graphql"
 OT_VERSION = "Open Targets 26.09"
 RETRY_SLEEP = 1.5
 HPA_BASE = "https://www.proteinatlas.org"
-HPA_VERSION = "HPA（接口不返回版本号）"
+HPA_VERSION = "HPA (release unspecified by API)"
 
 _DISEASES_QUERY = """
 query($id: String!) {

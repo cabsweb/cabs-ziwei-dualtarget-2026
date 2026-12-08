@@ -157,7 +157,7 @@ def _base_output(query):
     Parameters
     ----------
     query : dict
-        Shared query (contract B 九).
+        Shared query (legacy query format).
 
     Returns
     -------
@@ -208,14 +208,29 @@ def _error_output(query, message):
 
 
 def _run(query):
+    """Assemble source findings and component scores for a target.
+
+    Parameters
+    ----------
+    query : dict
+        Query containing the target identifiers and optional disease context.
+
+    Returns
+    -------
+    dict
+        Safety findings, scores, red flags, evidence, and caveats.
+    """
     output = _base_output(query)
     caveats = output["caveats"]
-    caveats.append("Loss of function is used as a proxy for protein degradation.")
-    caveats.append("未按截止日期 as_of 过滤")
+    caveats.append("Loss of function serves as a proxy for protein degradation.")
+    caveats.append(
+        "Evidence reflects retrieval time. The as_of cutoff was not applied."
+    )
     if (query or {}).get("status") != "ok":
         output["status"] = "error"
         caveats.append(
-            f"query.status = {(query or {}).get('status')!r}，未往下跑"
+            f"query.status = {(query or {}).get('status')!r}. "
+            "The assessment was skipped."
         )
         return output
 
@@ -226,20 +241,23 @@ def _run(query):
     if not symbol:
         return _error_output(query, "A resolved gene symbol is required.")
     if not ensembl:
-        caveats.append("Ensembl ID unavailable. Burden, expression and knockout queries were skipped.")
+        caveats.append(
+            "Ensembl ID unavailable. Burden, expression and knockout queries "
+            "were skipped."
+        )
     evidence = output["evidence"]
     errors = []
     gnomad_id = None
 
     constraint = fetch_genetics.gnomad(symbol)
     if constraint.get("error"):
-        errors.append(f"gnomAD 查询失败：{constraint['error']}")
-        caveats.append("gnomAD 查询失败，功能缺失耐受度未评")
+        errors.append(f"gnomAD query failed: {constraint['error']}")
+        caveats.append("Loss-of-function tolerance could not be assessed.")
     elif constraint.get("found"):
         gnomad_id = _add_evidence(
             evidence,
             claim=(
-                f"{symbol} 在 gnomAD 的 LOEUF 为 "
+                f"{symbol} has a gnomAD LOEUF of "
                 f"{constraint['LOEUF']:.3f}"
             ),
             value=constraint.get("LOEUF"),
@@ -254,7 +272,9 @@ def _run(query):
         )
     else:
         gnomad_id = None
-        caveats.append(f"截至 {_now()[:10]} 在 gnomAD 没查到 {symbol} 的约束数据")
+        caveats.append(
+            f"No gnomAD constraint data found for {symbol} as of {_now()[:10]}."
+        )
 
     associations = []
     burden_failed = False
@@ -263,12 +283,12 @@ def _run(query):
             associations = fetch_genetics.burden_associations(ensembl)
         except Exception as exc:
             burden_failed = True
-            errors.append(f"Open Targets 负担检验查询失败：{exc}")
+            errors.append(f"Open Targets burden query failed: {exc}")
     if burden_failed:
         associations = []
         burden_id = None
         caveats.append(
-            "Open Targets 负担检验查询失败，全表型扫描记 error"
+            "The burden query failed, leaving the phenome-wide scan incomplete."
         )
     elif associations:
         p_values = [
@@ -277,11 +297,11 @@ def _run(query):
         ]
         diseases = {row.get("disease_id") for row in associations}
         claim = (
-            f"Open Targets 罕见变异负担检验：{len(associations)} 条证据，"
-            f"覆盖 {len(diseases)} 个病"
+            f"Open Targets reported {len(associations)} rare-variant burden "
+            f"records across {len(diseases)} diseases"
         )
         if p_values:
-            claim += f"（最高 p = {max(p_values):.1e}）"
+            claim += f" (highest p = {max(p_values):.1e})"
         burden_id = _add_evidence(
             evidence,
             claim=claim,
@@ -302,8 +322,8 @@ def _run(query):
         burden_id = _add_evidence(
             evidence,
             claim=(
-                f"截至 {_now()[:10]} 在 Open Targets 26.09 没查到 "
-                f"{symbol} 的罕见变异负担检验关联"
+                f"Open Targets returned no rare-variant burden associations "
+                f"for {symbol} as of {_now()[:10]}."
             ),
             value=0,
             unit="evidence rows",
@@ -319,8 +339,8 @@ def _run(query):
             retrieved_at=_now(),
         )
         caveats.append(
-            "Open Targets 负担检验只收录显著关联；"
-            "0 条不等于查过没问题"
+            "Open Targets lists significant burden associations. "
+            "An empty result leaves risk unresolved."
         )
     else:
         burden_id = None
@@ -336,22 +356,22 @@ def _run(query):
             hpa = fetch_genetics.tissue_breadth(ensembl)
         except Exception as exc:
             hpa_failed = True
-            errors.append(f"HPA 组织表达查询失败：{exc}")
+            errors.append(f"HPA tissue expression query failed: {exc}")
         try:
             mouse_rows = fetch_genetics.mouse_phenotypes(ensembl)
         except Exception as exc:
             mouse_failed = True
-            errors.append(f"Open Targets 小鼠表型查询失败：{exc}")
+            errors.append(f"Open Targets mouse phenotype query failed: {exc}")
 
     hpa_id = None
     if hpa_failed:
-        caveats.append("HPA 查询失败，组织表达未评")
+        caveats.append("Tissue expression could not be assessed.")
     elif hpa.get("distribution"):
         hpa_id = _add_evidence(
             evidence,
             claim=(
-                f"HPA 组织表达广度：RNA tissue distribution = "
-                f"{hpa['distribution']}（{hpa.get('specificity')}）"
+                f"HPA RNA tissue distribution is "
+                f"{hpa['distribution']} ({hpa.get('specificity')})"
             ),
             value=hpa["distribution"],
             unit="RNA tissue distribution",
@@ -363,13 +383,18 @@ def _run(query):
             query=hpa.get("query"),
             retrieved_at=hpa.get("retrieved_at"),
         )
-        caveats.append("HPA 不返回版本号，分类定义未核实")
+        caveats.append(
+            "The HPA response omits the release. Classification definitions "
+            "are unverified."
+        )
     else:
-        caveats.append(f"截至 {_now()[:10]} 在 HPA 没查到组织表达分类")
+        caveats.append(
+            f"No HPA tissue expression classification as of {_now()[:10]}."
+        )
 
     mouse_id = None
     if mouse_failed:
-        caveats.append("Open Targets 小鼠表型查询失败，敲除表型未评")
+        caveats.append("Knockout phenotypes could not be assessed.")
     elif mouse_rows:
         kept = judge.kept_knockout_rows(mouse_rows)
         severe = any(
@@ -380,8 +405,8 @@ def _run(query):
         mouse_id = _add_evidence(
             evidence,
             claim=(
-                f"Open Targets 小鼠表型：{len(mouse_rows)} 条，"
-                f"保留失活模型后 {len(kept)} 条"
+                f"Open Targets returned {len(mouse_rows)} mouse phenotypes. "
+                f"{len(kept)} passed the loss-of-function model filter."
             ),
             value=len(mouse_rows),
             unit="phenotypes",
@@ -395,23 +420,24 @@ def _run(query):
         )
         excluded = judge.excluded_alleles(mouse_rows)
         if excluded:
-            shown = "、".join(excluded[:10])
+            shown = ", ".join(excluded[:10])
             if len(excluded) > 10:
-                shown += f" 等 {len(excluded)} 个"
+                shown += f" ({len(excluded)} total)"
             caveats.append(
-                f"敲除表型未纳入的等位基因（非 tm/IMPC 或多基因）：{shown}"
+                f"Excluded knockout alleles (outside tm/IMPC or multigene): "
+                f"{shown}"
             )
     else:
         caveats.append(
-            f"截至 {_now()[:10]} 在 Open Targets 26.09 没查到小鼠表型；"
-            "也可能该基因在小鼠中天然缺失（如 CETP），empty 不代表未见异常"
+            f"No Open Targets mouse phenotypes found as of {_now()[:10]}. "
+            "Some genes, such as CETP, are naturally absent in mice."
         )
 
     manual_genetic = []
     try:
         manual_genetic = load_table("genetic_safety_manual.csv")
     except OSError as exc:
-        errors.append(f"Manual genetic safety evidence could not be read: {exc}")
+        errors.append(f"Could not read manual genetic safety evidence: {exc}")
     manual_genetic = [
         row for row in manual_genetic
         if str(row.get("gene") or "").casefold()
@@ -426,11 +452,13 @@ def _run(query):
     })
     if manual_disease_ids:
         try:
-            area_map = fetch_genetics.disease_therapeutic_areas(manual_disease_ids)
+            area_map = fetch_genetics.disease_therapeutic_areas(
+                manual_disease_ids
+            )
         except Exception as exc:
             area_map = {}
             errors.append(
-                f"人工表疾病编号的 therapeuticAreas 查询失败：{exc}"
+                f"Therapeutic area lookup for manual evidence failed: {exc}"
             )
         for row in manual_genetic:
             merged = []
@@ -455,8 +483,8 @@ def _run(query):
             mi_stroke.append(row)
     if mi_stroke:
         caveats.append(
-            "已检出心肌梗死/卒中相关信号，但当前红旗规则未将其纳入 "
-            "LETHAL_PHENOTYPES（仅提示，不触发红旗）"
+            "The evidence includes myocardial infarction or stroke signals. "
+            "These signals are outside the current genetic red-flag criteria."
         )
     manual_ids = []
     for row in manual_genetic:
@@ -465,8 +493,8 @@ def _run(query):
         evidence_id = _add_evidence(
             evidence,
             claim=(
-                f"{symbol} {row.get('phenotype')}：{row.get('effect')}"
-                f"（PMID {pmid}）"
+                f"Curated genetic evidence for {symbol} and "
+                f"{row.get('phenotype')} (PMID {pmid})."
             ),
             value=row.get("effect"),
             unit="effect",
@@ -476,13 +504,14 @@ def _run(query):
                 else "pos"
             ),
             counts_toward="none" if contradicted else "safety",
-            database="文献",
+            database="Published literature",
             version=f"PMID {pmid}",
             url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
             query=f"{symbol} {row.get('phenotype')}",
             retrieved_at=_now(),
         )
-        evidence[-1]["strength"] = "矛盾" if contradicted else "中"
+        strength = "conflicting" if contradicted else "moderate"
+        evidence[-1]["strength"] = strength
         row["evidence_ids"] = [evidence_id]
         manual_ids.append(evidence_id)
     missing_p = [
@@ -491,8 +520,9 @@ def _run(query):
     ]
     if missing_p:
         caveats.append(
-            f"人工遗传表 {len(missing_p)} 行没有 p 值："
-            "按效应方向计入全表型扫描，不用于红旗"
+            f"{len(missing_p)} curated genetic records lack p-values. "
+            "The phenome-wide scan uses their effect direction. "
+            "Red flags require p-values."
         )
 
     items = {
@@ -556,7 +586,18 @@ def _run(query):
 
 
 def run(query):
-    """Run the protein-only assessment from a query dictionary."""
+    """Run the protein-only assessment from a query dictionary.
+
+    Parameters
+    ----------
+    query : dict
+        Target identifiers and optional disease context.
+
+    Returns
+    -------
+    dict
+        Assessment output, including a failure status when assembly fails.
+    """
     try:
         return _run(query)
     except Exception as exc:
@@ -576,7 +617,9 @@ def main(argv=None):
     int
         Process exit code.
     """
-    parser = argparse.ArgumentParser(description="③ safety agent")
+    parser = argparse.ArgumentParser(
+        description="Protein target safety assessment"
+    )
     parser.add_argument("--query", required=True, help="shared query JSON")
     parser.add_argument("--out", required=True, help="output JSON")
     args = parser.parse_args(argv)
