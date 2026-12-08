@@ -1,0 +1,598 @@
+"""Collect and assess protein target safety evidence."""
+
+import argparse
+import csv
+import datetime
+import json
+import pathlib
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+if __package__:
+    from . import fetch_genetics, judge
+else:
+    import fetch_genetics
+    import judge
+
+
+def _now():
+    """Return the current UTC time as an ISO 8601 string ending in ``Z``.
+
+    Returns
+    -------
+    str
+        Timestamp with whole seconds.
+    """
+    now = datetime.datetime.now(datetime.timezone.utc)
+    return now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _as_float(value):
+    """Convert a manual-table value to ``float`` or ``None``.
+
+    Parameters
+    ----------
+    value : object
+        Raw CSV value, possibly an empty string or scientific notation.
+
+    Returns
+    -------
+    float or None
+        Parsed number; ``None`` when empty or invalid. Invalid values never
+        take part in a red-flag comparison.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _split_disease_ids(value):
+    """Split a manual-table disease ID field into individual IDs.
+
+    Parameters
+    ----------
+    value : object
+        One ID, several IDs separated by ``；`` / ``;`` / ``,``, or empty.
+
+    Returns
+    -------
+    list of str
+        Stripped, non-empty IDs in the original order.
+    """
+    text = str(value or "")
+    for separator in ("；", ";", ","):
+        text = text.replace(separator, "；")
+    return [part.strip() for part in text.split("；") if part.strip()]
+
+
+def _agent_version():
+    """Return the repository's short commit hash.
+
+    Returns
+    -------
+    str
+        Seven-character git hash, or ``"unknown"`` outside a git checkout.
+    """
+    try:
+        output = subprocess.run(
+            ["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        return output.stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def load_table(name):
+    """Load one of the manual CSV tables, keeping only verified rows.
+
+    Parameters
+    ----------
+    name : str
+        File name inside ``data/raw/``.
+
+    Returns
+    -------
+    list of dict
+        Rows whose ``verified`` value is ``yes`` (case-insensitive).
+    """
+    path = REPO / "data" / "raw" / name
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    return [
+        row for row in rows
+        if str(row.get("verified", "")).strip().lower() == "yes"
+    ]
+
+
+def _add_evidence(evidence, **fields):
+    """Append one evidence entry and return its ``SAF-`` id.
+
+    Parameters
+    ----------
+    evidence : list of dict
+        Evidence accumulator for this run.
+    **fields
+        ``claim``, ``value``, ``unit``, ``direction``, ``counts_toward``,
+        ``database``, ``version``, ``url``, ``query``, ``retrieved_at``.
+
+    Returns
+    -------
+    str
+        The new evidence id.
+    """
+    evidence_id = f"SAF-{len(evidence) + 1:04d}"
+    evidence.append(
+        {
+            "id": evidence_id,
+            "claim": fields["claim"],
+            "value": fields.get("value"),
+            "unit": fields.get("unit"),
+            "direction": fields.get("direction", "neutral"),
+            "counts_toward": fields.get("counts_toward", "none"),
+            "source": {
+                "database": fields["database"],
+                "version": fields.get("version") or "not reported",
+                "url": fields.get("url") or "",
+                "query": fields.get("query") or "",
+                "retrieved_at": fields.get("retrieved_at") or _now(),
+            },
+        }
+    )
+    return evidence_id
+
+
+def _base_output(query):
+    """Build the fixed part of a contract v0.3 output.
+
+    Parameters
+    ----------
+    query : dict
+        Shared query (contract B 九).
+
+    Returns
+    -------
+    dict
+        Output with empty evidence, label and caveats.
+    """
+    target = (query or {}).get("target") or {}
+    disease = (query or {}).get("disease") or {}
+    return {
+        "contract_version": "0.3",
+        "agent": "safety",
+        "agent_version": _agent_version(),
+        "query_id": (query or {}).get("query_id"),
+        "status": "ok",
+        "target": {
+            "symbol": target.get("symbol"),
+            "uniprot": target.get("uniprot"),
+        },
+        "disease": {
+            "name": disease.get("label") or disease.get("name"),
+            "efo": disease.get("id"),
+        },
+        "run_at": _now(),
+        "evidence": [],
+        "caveats": [],
+    }
+
+
+def _error_output(query, message):
+    """Build an ``status: "error"`` output.
+
+    Parameters
+    ----------
+    query : dict
+        Shared query, possibly incomplete.
+    message : str
+        Failure description for ``caveats``.
+
+    Returns
+    -------
+    dict
+        Contract-shaped output with an empty label.
+    """
+    output = _base_output(query)
+    output["status"] = "error"
+    output["caveats"] = [message]
+    return output
+
+
+def _run(query):
+    output = _base_output(query)
+    caveats = output["caveats"]
+    caveats.append("Loss of function is used as a proxy for protein degradation.")
+    caveats.append("未按截止日期 as_of 过滤")
+    if (query or {}).get("status") != "ok":
+        output["status"] = "error"
+        caveats.append(
+            f"query.status = {(query or {}).get('status')!r}，未往下跑"
+        )
+        return output
+
+    target = query.get("target") or {}
+    disease = query.get("disease") or {}
+    symbol = target.get("symbol")
+    ensembl = target.get("ensembl")
+    if not symbol:
+        return _error_output(query, "A resolved gene symbol is required.")
+    if not ensembl:
+        caveats.append("Ensembl ID unavailable. Burden, expression and knockout queries were skipped.")
+    evidence = output["evidence"]
+    errors = []
+    gnomad_id = None
+
+    constraint = fetch_genetics.gnomad(symbol)
+    if constraint.get("error"):
+        errors.append(f"gnomAD 查询失败：{constraint['error']}")
+        caveats.append("gnomAD 查询失败，功能缺失耐受度未评")
+    elif constraint.get("found"):
+        gnomad_id = _add_evidence(
+            evidence,
+            claim=(
+                f"{symbol} 在 gnomAD 的 LOEUF 为 "
+                f"{constraint['LOEUF']:.3f}"
+                f"（第 {constraint.get('LOEUF_percentile')} 百分位）"
+            ),
+            value=constraint.get("LOEUF"),
+            unit="LOEUF",
+            direction="neutral",
+            counts_toward="safety",
+            database="gnomAD",
+            version=constraint.get("version"),
+            url=constraint.get("url"),
+            query=constraint.get("query"),
+            retrieved_at=constraint.get("retrieved_at"),
+        )
+    else:
+        gnomad_id = None
+        caveats.append(f"截至 {_now()[:10]} 在 gnomAD 没查到 {symbol} 的约束数据")
+
+    associations = []
+    burden_failed = False
+    if ensembl:
+        try:
+            associations = fetch_genetics.burden_associations(ensembl)
+        except Exception as exc:
+            burden_failed = True
+            errors.append(f"Open Targets 负担检验查询失败：{exc}")
+    if burden_failed:
+        associations = []
+        burden_id = None
+        caveats.append(
+            "Open Targets 负担检验查询失败，全表型扫描记 error"
+        )
+    elif associations:
+        p_values = [
+            row["p_value"] for row in associations
+            if row.get("p_value") is not None
+        ]
+        diseases = {row.get("disease_id") for row in associations}
+        claim = (
+            f"Open Targets 罕见变异负担检验：{len(associations)} 条证据，"
+            f"覆盖 {len(diseases)} 个病"
+        )
+        if p_values:
+            claim += f"（最高 p = {max(p_values):.1e}）"
+        burden_id = _add_evidence(
+            evidence,
+            claim=claim,
+            value=len(associations),
+            unit="evidence rows",
+            direction="neutral",
+            counts_toward="safety",
+            database="Open Targets",
+            version="26.09",
+            url="https://api.platform.opentargets.org/api/v4/graphql",
+            query=(
+                f"target(ensemblId:{ensembl}) associatedDiseases"
+                "(gene_burden) + evidences(gene_burden)"
+            ),
+            retrieved_at=_now(),
+        )
+    elif ensembl:
+        burden_id = _add_evidence(
+            evidence,
+            claim=(
+                f"截至 {_now()[:10]} 在 Open Targets 26.09 没查到 "
+                f"{symbol} 的罕见变异负担检验关联"
+            ),
+            value=0,
+            unit="evidence rows",
+            direction="none",
+            counts_toward="none",
+            database="Open Targets",
+            version="26.09",
+            url="https://api.platform.opentargets.org/api/v4/graphql",
+            query=(
+                f"target(ensemblId:{ensembl}) "
+                "associatedDiseases(gene_burden)"
+            ),
+            retrieved_at=_now(),
+        )
+        caveats.append(
+            "Open Targets 负担检验只收录显著关联；"
+            "0 条不等于查过没问题"
+        )
+    else:
+        burden_id = None
+    for row in associations:
+        row["evidence_ids"] = [burden_id]
+
+    hpa = {}
+    mouse_rows = []
+    hpa_failed = False
+    mouse_failed = False
+    if ensembl:
+        try:
+            hpa = fetch_genetics.tissue_breadth(ensembl)
+        except Exception as exc:
+            hpa_failed = True
+            errors.append(f"HPA 组织表达查询失败：{exc}")
+        try:
+            mouse_rows = fetch_genetics.mouse_phenotypes(ensembl)
+        except Exception as exc:
+            mouse_failed = True
+            errors.append(f"Open Targets 小鼠表型查询失败：{exc}")
+
+    hpa_id = None
+    if hpa_failed:
+        caveats.append("HPA 查询失败，组织表达未评")
+    elif hpa.get("distribution"):
+        hpa_id = _add_evidence(
+            evidence,
+            claim=(
+                f"HPA 组织表达广度：RNA tissue distribution = "
+                f"{hpa['distribution']}（{hpa.get('specificity')}）"
+            ),
+            value=hpa["distribution"],
+            unit="RNA tissue distribution",
+            direction="neutral",
+            counts_toward="safety",
+            database="Human Protein Atlas",
+            version=hpa.get("version"),
+            url=hpa.get("url"),
+            query=hpa.get("query"),
+            retrieved_at=hpa.get("retrieved_at"),
+        )
+        caveats.append("HPA 不返回版本号，分类定义未核实")
+    else:
+        caveats.append(f"截至 {_now()[:10]} 在 HPA 没查到组织表达分类")
+
+    mouse_id = None
+    if mouse_failed:
+        caveats.append("Open Targets 小鼠表型查询失败，敲除表型未评")
+    elif mouse_rows:
+        kept = judge.kept_knockout_rows(mouse_rows)
+        severe = any(
+            label in (row.get("classes") or [])
+            for row in kept
+            for label in judge.KO_SEVERE_CLASSES
+        )
+        mouse_id = _add_evidence(
+            evidence,
+            claim=(
+                f"Open Targets 小鼠表型：{len(mouse_rows)} 条，"
+                f"保留失活模型后 {len(kept)} 条"
+            ),
+            value=len(mouse_rows),
+            unit="phenotypes",
+            direction="neg" if severe else "neutral",
+            counts_toward="safety",
+            database="Open Targets",
+            version="26.09",
+            url="https://api.platform.opentargets.org/api/v4/graphql",
+            query=f"target(ensemblId:{ensembl}) mousePhenotypes",
+            retrieved_at=_now(),
+        )
+        excluded = judge.excluded_alleles(mouse_rows)
+        if excluded:
+            shown = "、".join(excluded[:10])
+            if len(excluded) > 10:
+                shown += f" 等 {len(excluded)} 个"
+            caveats.append(
+                f"敲除表型未纳入的等位基因（非 tm/IMPC 或多基因）：{shown}"
+            )
+    else:
+        caveats.append(
+            f"截至 {_now()[:10]} 在 Open Targets 26.09 没查到小鼠表型；"
+            "也可能该基因在小鼠中天然缺失（如 CETP），empty 不代表未见异常"
+        )
+
+    manual_genetic = []
+    try:
+        manual_genetic = load_table("genetic_safety_manual.csv")
+    except OSError:
+        caveats.append("人工遗传安全表读不到，红旗判定只用负担检验")
+    manual_genetic = [
+        row for row in manual_genetic
+        if str(row.get("gene") or "").casefold()
+        == str(symbol or "").casefold()
+    ]
+    for row in manual_genetic:
+        row["p_value"] = _as_float(row.get("p_value"))
+    manual_disease_ids = sorted({
+        disease_id
+        for row in manual_genetic
+        for disease_id in _split_disease_ids(row.get("disease_id"))
+    })
+    if manual_disease_ids:
+        try:
+            area_map = fetch_genetics.disease_therapeutic_areas(manual_disease_ids)
+        except Exception as exc:
+            area_map = {}
+            caveats.append(
+                f"人工表疾病编号的 therapeuticAreas 查询失败：{exc}"
+            )
+        for row in manual_genetic:
+            merged = []
+            seen = set()
+            for disease_id in _split_disease_ids(row.get("disease_id")):
+                for area in area_map.get(disease_id) or []:
+                    if area.get("id") not in seen:
+                        seen.add(area.get("id"))
+                        merged.append(area)
+            row["therapeutic_areas"] = merged
+    mi_stroke = []
+    for row in list(associations) + list(manual_genetic):
+        text = " ".join(
+            str(row.get(key) or "")
+            for key in ("disease_name", "phenotype", "disease_id")
+        ).upper()
+        if (
+            "MYOCARDIAL INFARCTION" in text
+            or "STROKE" in text
+            or "CEREBROVASCULAR" in text
+        ):
+            mi_stroke.append(row)
+    if mi_stroke:
+        caveats.append(
+            "已检出心肌梗死/卒中相关信号，但当前红旗规则未将其纳入 "
+            "LETHAL_PHENOTYPES（仅提示，不触发红旗）"
+        )
+    manual_ids = []
+    for row in manual_genetic:
+        pmid = str(row.get("pmid") or "").strip()
+        contradicted = str(row.get("contradicted_by") or "").strip()
+        evidence_id = _add_evidence(
+            evidence,
+            claim=(
+                f"{symbol} {row.get('phenotype')}：{row.get('effect')}"
+                f"（PMID {pmid}）"
+            ),
+            value=row.get("effect"),
+            unit="effect",
+            direction=(
+                "neg"
+                if row.get("direction") == "loss_increases_risk"
+                else "pos"
+            ),
+            counts_toward="none" if contradicted else "safety",
+            database="文献",
+            version=f"PMID {pmid}",
+            url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+            query=f"{symbol} {row.get('phenotype')}",
+            retrieved_at=_now(),
+        )
+        evidence[-1]["strength"] = "矛盾" if contradicted else "中"
+        row["evidence_ids"] = [evidence_id]
+        manual_ids.append(evidence_id)
+    missing_p = [
+        row for row in manual_genetic
+        if not str(row.get("p_value") or "").strip()
+    ]
+    if missing_p:
+        caveats.append(
+            f"人工遗传表 {len(missing_p)} 行没有 p 值："
+            "按效应方向计入全表型扫描，不用于红旗"
+        )
+
+    items = {
+        "phewas": judge.item_phewas(associations, manual_genetic, disease),
+        "lof": judge.item_lof(constraint),
+        "expression": judge.item_expression(hpa),
+        "knockout": judge.item_knockout(mouse_rows),
+    }
+    if constraint.get("error"):
+        items["lof"] = {
+            "status": "error",
+            "points": None,
+            "evidence_ids": [],
+        }
+    if burden_failed:
+        items["phewas"] = {
+            "status": "error",
+            "points": None,
+            "evidence_ids": [],
+        }
+    if hpa_failed:
+        items["expression"] = {
+            "status": "error",
+            "points": None,
+            "evidence_ids": [],
+        }
+    if mouse_failed:
+        items["knockout"] = {
+            "status": "error",
+            "points": None,
+            "evidence_ids": [],
+        }
+
+    if items["phewas"]["status"] == "error":
+        items["phewas"]["evidence_ids"] = manual_ids
+    else:
+        items["phewas"]["evidence_ids"] = (
+            [burden_id] if burden_id else []
+        ) + manual_ids
+    items["lof"]["evidence_ids"] = [gnomad_id] if gnomad_id else []
+    items["expression"]["evidence_ids"] = [hpa_id] if hpa_id else []
+    items["knockout"]["evidence_ids"] = [mouse_id] if mouse_id else []
+    flags = judge.red_flags(associations, manual_genetic)
+    output["a3_items"] = items
+    output["red_flags"] = flags
+    output["rule_basis"] = judge.RULE_BASIS
+    output["findings"] = {
+        "burden_associations": associations,
+        "manual_genetic": manual_genetic,
+        "constraint": constraint,
+        "expression": hpa,
+        "mouse_phenotypes": mouse_rows,
+    }
+    if errors:
+        output["status"] = "error"
+        caveats.extend(errors)
+    elif all(item["status"] == "empty" for item in items.values()):
+        output["status"] = "empty"
+    output["caveats"] = list(dict.fromkeys(caveats))
+    return output
+
+
+def run(query):
+    """Run the protein-only assessment from a query dictionary."""
+    try:
+        return _run(query)
+    except Exception as exc:
+        return _error_output(query, f"run failed: {exc}")
+
+
+def main(argv=None):
+    """Command-line entry point.
+
+    Parameters
+    ----------
+    argv : list of str, optional
+        Arguments; defaults to ``sys.argv[1:]``.
+
+    Returns
+    -------
+    int
+        Process exit code.
+    """
+    parser = argparse.ArgumentParser(description="③ safety agent")
+    parser.add_argument("--query", required=True, help="shared query JSON")
+    parser.add_argument("--out", required=True, help="output JSON")
+    args = parser.parse_args(argv)
+
+    query = json.loads(pathlib.Path(args.query).read_text(encoding="utf-8"))
+    output = run(query)
+    out_path = pathlib.Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        json.dumps(output, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(f"wrote {out_path} status={output.get('status')}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
