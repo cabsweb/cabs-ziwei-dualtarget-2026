@@ -162,7 +162,7 @@ def _base_output(query):
     Returns
     -------
     dict
-        Output with empty evidence, label and caveats.
+        Output with empty evidence and caveats.
     """
     target = (query or {}).get("target") or {}
     disease = (query or {}).get("disease") or {}
@@ -199,7 +199,7 @@ def _error_output(query, message):
     Returns
     -------
     dict
-        Contract-shaped output with an empty label.
+        Output with the failure reason in caveats.
     """
     output = _base_output(query)
     output["status"] = "error"
@@ -241,7 +241,6 @@ def _run(query):
             claim=(
                 f"{symbol} 在 gnomAD 的 LOEUF 为 "
                 f"{constraint['LOEUF']:.3f}"
-                f"（第 {constraint.get('LOEUF_percentile')} 百分位）"
             ),
             value=constraint.get("LOEUF"),
             unit="LOEUF",
@@ -411,8 +410,8 @@ def _run(query):
     manual_genetic = []
     try:
         manual_genetic = load_table("genetic_safety_manual.csv")
-    except OSError:
-        caveats.append("人工遗传安全表读不到，红旗判定只用负担检验")
+    except OSError as exc:
+        errors.append(f"Manual genetic safety evidence could not be read: {exc}")
     manual_genetic = [
         row for row in manual_genetic
         if str(row.get("gene") or "").casefold()
@@ -430,7 +429,7 @@ def _run(query):
             area_map = fetch_genetics.disease_therapeutic_areas(manual_disease_ids)
         except Exception as exc:
             area_map = {}
-            caveats.append(
+            errors.append(
                 f"人工表疾病编号的 therapeuticAreas 查询失败：{exc}"
             )
         for row in manual_genetic:
@@ -562,6 +561,45 @@ def run(query):
         return _run(query)
     except Exception as exc:
         return _error_output(query, f"run failed: {exc}")
+
+
+def assess_target_safety(target, disease=None):
+    """Assess a resolved target, optionally using the cancer ontology term."""
+    if target.get("found") is False or target.get("ambiguous"):
+        symbol = None
+    else:
+        symbol = target.get("gene_symbol")
+    target_id = target.get("uniprot_id") or target.get("ensembl_id") or symbol
+    result = run({
+        "status": "ok",
+        "target": {
+            "symbol": symbol,
+            "ensembl": target.get("ensembl_id"),
+            "uniprot": target.get("uniprot_id"),
+        },
+        "disease": disease,
+    })
+    flags = result.get("red_flags", [])
+    items = result.get("a3_items", {})
+    concern = flags or any(
+        item["points"] is not None and item["points"] < judge.A3_POINTS[name]
+        for name, item in items.items()
+    )
+    if concern:
+        safety_status = "Concern identified"
+    elif result["status"] != "ok" or any(item["status"] != "ok" for item in items.values()):
+        safety_status = "Insufficient evidence"
+    else:
+        safety_status = "No concern identified"
+    return {
+        **result,
+        "target_id": target_id,
+        "safety_score": None,
+        "safety_status": safety_status,
+        "red_flags": flags,
+        "findings": result.get("findings", {}),
+        "exclusion_reason": None,
+    }
 
 
 def main(argv=None):
