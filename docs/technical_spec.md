@@ -78,7 +78,7 @@ Numerical ranking weights are not finalized. Do not interpret missing evidence a
 
 ## Project structure
 
-The tree shows the current checkout and the proposed pipeline files. Entries marked **planned** are proposed.
+Group modules by pipeline stage. Keep a source adapter in the stage that interprets its evidence, and keep shared identifier resolution and orchestration at the `tools/` level. Entries marked `Planned` describe future files or moves. Existing imports stay in service until their callers can migrate.
 
 ```text
 dualtarget/
@@ -92,6 +92,7 @@ dualtarget/
       CRISPR_scan.xlsx
       genetic_safety_manual.csv
   docs/
+    cancer_pair_search.md
     safety_checker.md
     technical_spec.md
     workflow.md
@@ -99,21 +100,28 @@ dualtarget/
     identifiers.py        # Scanner-facing target resolution
     idmap.py              # Shared protein and disease resolver
     adapters/
-      crispr.py           # Planned
-      degraders.py        # Planned
-      depmap.py           # Planned
-      hpa.py              # Planned
-      literature.py       # Planned
-      safety.py           # Scanner-facing target safety assessment
-      synlethdb.py        # Planned
+      safety.py           # Existing scanner-facing safety import
     pipeline.py           # Planned
     schemas.py            # Planned
-    scoring.py            # Planned
-    synergy.py            # Planned
+    pair_search/          # Planned. See docs/cancer_pair_search.md
+      cancer.py
+      depmap.py
+      crispr.py
+      synlethdb.py
+      synergy.py
     safety/
       fetch_genetics.py   # Source queries and normalization
       judge.py            # Component scoring and genetic red flags
       run_for_targetcheckup.py
+    degrader_search/      # Planned
+      degraders.py
+    specificity/          # Planned
+      depmap.py
+      hpa.py
+    literature/           # Planned
+      literature.py
+    ranking/              # Planned
+      scoring.py
   tests/                  # Planned
     fixtures/             # Planned
   tmp/
