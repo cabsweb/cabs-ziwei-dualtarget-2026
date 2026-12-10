@@ -44,17 +44,17 @@ Pair search code will live in `tools/pair_search/`. `tools/pipeline.py` will orc
 
 In the shapes below, `?` marks a field whose value may be null. Array fields are always present and can be empty.
 
-| Record | Fields |
-| --- | --- |
-| `CancerResolution` | `status: str` with values `resolved`, `ambiguous`, `not_found`, `invalid`, or `error`; `cancer: Cancer?`; `alternatives: list[Cancer]`; `message: str?`. |
-| `Cancer` | `cancer_id: str` (OncoTree code), `name: str`, `aliases: list[str]`, `ontology_version: str`, `descendant_codes: list[str]`. |
-| `CellModel` | `depmap_id: str`, `name: str`, `aliases: list[str]`, `oncotree_code: str`. |
-| `SourceReport` | `status: str` with values `ok`, `empty`, `no_coverage`, `error`, or `not_run`; `record_count: int`; `message: str?`; `unmatched_cell_lines: list[str]`. |
-| `SourceResult` | `records: list[EvidenceRecord]` and `report: SourceReport`. |
-| `SourceReference` | `source_database: str`, `source_version: str?`, `source_record_id: str?`, `pmid_doi: str?`, `seed_gene: str?`, `seed_disease_id: str?`. |
-| `EvidenceRecord` | `gene_a: str`, `gene_b: str`, `evidence_type: str`, `cancer_match: str` (`direct`, `indirect`, or `unknown`), `reported_cancer: str?`, `cell_line: str?`, `depmap_id: str?`, `synergy_score: float?`, `score_method: str?`, `confidence_score: float?`, `p_value: float?`, `fdr: float?`, `references: list[SourceReference]`. |
-| `TargetPair` | `pair_id: str` (the two sorted UniProt accessions joined by `:`), `cancer_id: str`, `target_a: dict`, `target_b: dict`, `evidence: list[EvidenceRecord]`. The target dictionaries use the existing resolver format. |
-| `UnresolvedPair` | `gene_a: str`, `gene_b: str`, `evidence: list[EvidenceRecord]`, `target_resolutions: dict[str, dict]` keyed by original gene symbol. |
+| Record             | Fields                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `CancerResolution` | `status: str` with values `resolved`, `ambiguous`, `not_found`, `invalid`, or `error`; `cancer: Cancer?`; `alternatives: list[Cancer]`; `message: str?`.                                                                                                                                                                       |
+| `Cancer`           | `cancer_id: str` (OncoTree code), `name: str`, `aliases: list[str]`, `ontology_version: str`, `descendant_codes: list[str]`.                                                                                                                                                                                                   |
+| `CellModel`        | `depmap_id: str`, `name: str`, `aliases: list[str]`, `oncotree_code: str`.                                                                                                                                                                                                                                                     |
+| `SourceReport`     | `status: str` with values `ok`, `empty`, `no_coverage`, `error`, or `not_run`; `record_count: int`; `message: str?`; `unmatched_cell_lines: list[str]`.                                                                                                                                                                        |
+| `SourceResult`     | `records: list[EvidenceRecord]` and `report: SourceReport`.                                                                                                                                                                                                                                                                    |
+| `SourceReference`  | `source_database: str`, `source_version: str?`, `source_record_id: str?`, `pmid_doi: str?`, `seed_gene: str?`, `seed_disease_id: str?`.                                                                                                                                                                                        |
+| `EvidenceRecord`   | `gene_a: str`, `gene_b: str`, `evidence_type: str`, `cancer_match: str` (`direct`, `indirect`, or `unknown`), `reported_cancer: str?`, `cell_line: str?`, `depmap_id: str?`, `synergy_score: float?`, `score_method: str?`, `confidence_score: float?`, `p_value: float?`, `fdr: float?`, `references: list[SourceReference]`. |
+| `TargetPair`       | `pair_id: str` (the two sorted UniProt accessions joined by `:`), `cancer_id: str`, `target_a: dict`, `target_b: dict`, `evidence: list[EvidenceRecord]`. The target dictionaries use the existing resolver format.                                                                                                            |
+| `UnresolvedPair`   | `gene_a: str`, `gene_b: str`, `evidence: list[EvidenceRecord]`, `target_resolutions: dict[str, dict]` keyed by original gene symbol.                                                                                                                                                                                           |
 
 ### Matching and evidence rules
 

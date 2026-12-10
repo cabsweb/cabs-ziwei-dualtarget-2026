@@ -122,7 +122,11 @@ dualtarget/
       literature.py
     ranking/              # Planned
       scoring.py
-  tests/                  # Planned
+  tests/
+    pair_search/
+      __init__.py
+      test_cancer.py
+      test_depmap.py
     fixtures/             # Planned
   tmp/
     AGENTS.md             # Local agent rules alongside temporary scripts

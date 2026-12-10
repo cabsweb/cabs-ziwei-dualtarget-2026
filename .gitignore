@@ -1,2 +1,5 @@
 /tmp/
 /data/raw
+.codex
+.spyproject
+*__pycache__
