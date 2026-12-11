@@ -2,10 +2,50 @@
 
 import csv
 from pathlib import Path
+import unicodedata
 
 
 REQUIRED_COLUMNS = {"ModelID", "OncotreeCode", "CellLineName"}
 ALIAS_COLUMNS = ("StrippedCellLineName", "CCLEName", "ModelIDAlias")
+
+
+def normalize_cell_line(name: str) -> str:
+    """Normalize a cell-line name for exact lookup.
+
+    Parameters
+    ----------
+    name : str
+        Study cell-line label or DepMap alias.
+
+    Returns
+    -------
+    str
+        Case-folded alphanumeric characters.
+    """
+    normalized = unicodedata.normalize("NFKC", name).casefold()
+    return "".join(char for char in normalized if char.isalnum())
+
+
+def index_cell_line_names(cell_models: list[dict]) -> dict[str, set[str]]:
+    """Index model IDs by normalized cell-line names and aliases.
+
+    Parameters
+    ----------
+    cell_models : list of dict
+        DepMap cell-model records.
+
+    Returns
+    -------
+    dict of str to set of str
+        All matching model IDs per key so callers can detect ambiguity.
+    """
+    index = {}
+    for model in cell_models:
+        for name in (model["name"], *model["aliases"]):
+            key = normalize_cell_line(name)
+            if key:
+                index.setdefault(key, set()).add(model["depmap_id"])
+    return index
 
 
 def find_cell_models(

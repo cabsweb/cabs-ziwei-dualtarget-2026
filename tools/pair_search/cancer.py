@@ -124,6 +124,8 @@ def resolve_cancer(query: str, catalog: dict) -> dict:
         return {**result, "status": "error",
                 "message": f"Could not read the OncoTree catalog: {exc}"}
 
+    # A code such as MEL selects its catalog row. The returned cancer
+    # record carries that row's name and aliases for database lookups.
     code = query.strip().upper()
     if code in rows:
         matches = [code]

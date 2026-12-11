@@ -69,5 +69,11 @@ In the shapes below, `?` marks a field whose value may be null. Array fields are
 
 - Test exact codes, normalized cancer aliases, ambiguity, subtype scope, and unmatched cell-line labels.
 - Check one cancer with workbook coverage and one outside the local study. Verify that author-reported hits and original score fields survive normalization.
-- Test the SynLethDB disease-to-gene and gene-to-partner calls, pagination, missing disease mapping, and source failure. Verify one live query against the documented release before treating connectivity as confirmed.
+- Test the SynLethDB disease-to-gene and gene-to-partner calls, missing disease mapping, and source failure. The 3.0 REST partner endpoint returns an array without a pagination parameter.
 - Test reverse-order pairs, one experiment indexed by both sources, independent experiments in the same cell line, and a pair with ambiguous protein mapping.
+
+### Adapter status
+
+The local CRISPR adapter reads Table S4. It requires `is_bassik_hit = 1`, `mean_norm_gi < -0.5`, and `0 <= fdr < 0.01`. The source report counts any flagged rows excluded by those numeric checks. The adapter preserves `mean_norm_gi`, the lower-tail p-value `plow`, and `fdr`.
+
+SynLethDB 3.0 serves gene partners at `GET /api/search_sl?gene=...`. The public `GET /api/find/` graph endpoint follows outgoing edges, while `Gene_associatedWith_Disease` points from a gene to a disease. Live cancer-node checks returned no seed genes. The adapter reports `no_coverage` when the graph returns no seeds and accepts an injected `seed_lookup(cancer)` that supplies (gene symbol, disease ID) pairs. The partner endpoint can be used without any local cell models. [SynLethDB REST guide](https://www.synlethdb.com/help/guide/rest-api)

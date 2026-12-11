@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.pair_search.depmap import find_cell_models
+from tools.pair_search.depmap import find_cell_models, index_cell_line_names
 
 
 HEADER = (
@@ -150,6 +150,22 @@ class FindCellModelsTests(unittest.TestCase):
                 "unmatched_cell_lines": [],
             },
         )
+    
+    def test_index_cell_line_names(self):
+        '''User: test cell line indexing'''
+        cell_mdls = [{"depmap_id": "ACH-000219", "name": "A-375",
+                      "aliases": ["A375", "ACH-002874", "ACH-003606",
+                                  "A375-SKIN"],
+                      "oncotree_code": "MEL"},
+                     {"depmap_id": "ACH-001024", "name": "CHL-1",
+                      "aliases": ["CHL1"],
+                      "oncotree_code": "MEL"}]
+        self.assertDictEqual(index_cell_line_names(cell_mdls),
+                             {"a375": {'ACH-000219'},
+                              "a375skin": {'ACH-000219'}, 
+                              "ach002874": {'ACH-000219'},
+                              "ach003606": {'ACH-000219'},
+                              "chl1": {"ACH-001024"}})
 
 
 if __name__ == "__main__":
