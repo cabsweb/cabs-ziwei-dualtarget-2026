@@ -1,9 +1,12 @@
-"""Unit tests for pair-search cancer input resolution."""
+"""Unit tests for cancer input resolution."""
 
 import unittest
 
-from tools.pair_search.cancer import (resolve_cancer, _index_catalog,
-                                      _cancer_record)
+from tools.cancer_resolution.cancer import (
+    _cancer_record,
+    _index_catalog,
+    resolve_cancer,
+)
 
 
 CATALOG = {

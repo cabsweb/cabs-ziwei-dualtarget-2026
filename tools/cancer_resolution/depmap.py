@@ -1,4 +1,4 @@
-"""Select DepMap cell models for a resolved cancer scope."""
+"""Select and match DepMap cell models for a resolved cancer scope."""
 
 import csv
 from pathlib import Path

@@ -1,4 +1,4 @@
-"""Resolve user cancer queries against a versioned OncoTree catalog."""
+"""Resolve cancer names and codes against a versioned OncoTree catalog."""
 
 from collections import defaultdict
 import re

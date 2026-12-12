@@ -6,7 +6,7 @@ import unittest
 
 from openpyxl import Workbook, load_workbook
 from contextlib import closing
-from tools.pair_search.crispr import search_combinatorial_crispr, _read_hits
+from tools.pair_evidence.crispr import _read_hits, search_combinatorial_crispr
 
 
 CANCER = {"cancer_id": "MEL", "descendant_codes": []}
@@ -123,7 +123,7 @@ class CrisprTests(unittest.TestCase):
 
     def test_read_hit(self):
         '''User: test multi records with real entries'''
-        wb = Path("../../data/test-crispr.xlsx")
+        wb = Path(__file__).resolve().parents[2] / "data" / "test-crispr.xlsx"
         mdl_ids = {'ACH-000219', 'ACH-001024'}  # Melanoma
         mdl_names = {"A-375": 'ACH-000219', "A375": 'ACH-000219', 
                      "A375-SKIN": 'ACH-000219', "ACH-002874": 'ACH-000219',

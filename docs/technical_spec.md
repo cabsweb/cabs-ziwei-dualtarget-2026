@@ -76,6 +76,48 @@ Execution order: synergy retrieval → identifier mapping → safety assessment 
 
 Numerical ranking weights are not finalized. Do not interpret missing evidence as evidence of safety or novelty.
 
+## Shared protein identifier resolution
+
+[`tools/identifiers.py`](../tools/identifiers.py) exposes `resolve_targets(identifiers)` for any pipeline stage. It delegates individual lookups to [`tools/idmap.py`](../tools/idmap.py), which searches reviewed human UniProt records. The pair evidence stage wraps it with `resolve_evidence_targets()` to collect distinct source genes and index their results by original symbol.
+
+`resolve_targets()` takes an iterable of gene symbols, aliases, or UniProt accessions and returns a list of dictionaries. Each input has one result in the same position, including failed lookups and repeated inputs.
+
+| Result                          | Fields                                                                                                                                                                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every result                    | `query: str` preserves the submitted identifier, and `found: bool` indicates whether a UniProt record was selected.                                                                                                       |
+| Resolved                        | `gene_symbol` and `gene_primary` give the resolved symbol. `uniprot_id` and `accession` give the same UniProt accession. `aliases` is a list of strings. `protein_name`, `hgnc_id`, and `ensembl_id` are strings or null. |
+| No match                        | `found: false` with a `note` string.                                                                                                                                                                                      |
+| Ambiguous                       | `found: false`, `ambiguous: true`, and an `alternatives` list of candidate accessions.                                                                                                                                    |
+| Invalid input or lookup failure | `found: false` with an `error` string.                                                                                                                                                                                    |
+| UniProt release                 | `uniprot_release` is a string or null when the response is parsed successfully.                                                                                                                                           |
+
+Example return value with placeholder identifiers:
+
+```json
+[
+  {
+    "query": "GENE_ALIAS1",
+    "found": true,
+    "uniprot_release": "RELEASE_ID",
+    "gene_symbol": "GENE_ID1",
+    "gene_primary": "GENE_ID1",
+    "uniprot_id": "UNIPROT_ID1",
+    "accession": "UNIPROT_ID1",
+    "aliases": ["GENE_ALIAS1", "GENE_ID1", "PROTEIN_NAME1"],
+    "protein_name": "PROTEIN_NAME1",
+    "hgnc_id": "HGNC_ID1",
+    "ensembl_id": "ENSEMBL_ID1"
+  },
+  {
+    "query": "GENE_ID2",
+    "found": false,
+    "uniprot_release": "RELEASE_ID",
+    "ambiguous": true,
+    "alternatives": ["UNIPROT_ID2", "UNIPROT_ID3"]
+  }
+]
+```
+
 ## Project structure
 
 Group modules by pipeline stage. Keep a source adapter in the stage that interprets its evidence, and keep shared identifier resolution and orchestration at the `tools/` level. Entries marked `Planned` describe future files or moves. Existing imports stay in service until their callers can migrate.
@@ -90,9 +132,11 @@ dualtarget/
   data/
     raw/
       CRISPR_scan.xlsx
+      Model.csv
       genetic_safety_manual.csv
   docs/
-    cancer_pair_search.md
+    cancer_resolution.md
+    pair_evidence.md
     safety_checker.md
     technical_spec.md
     workflow.md
@@ -103,9 +147,10 @@ dualtarget/
       safety.py           # Existing scanner-facing safety import
     pipeline.py           # Planned
     schemas.py            # Planned
-    pair_search/          # Planned. See docs/cancer_pair_search.md
+    cancer_resolution/    # OncoTree and DepMap model selection
       cancer.py
       depmap.py
+    pair_evidence/        # Evidence retrieval and protein-pair merging
       crispr.py
       synlethdb.py
       synergy.py
@@ -123,10 +168,15 @@ dualtarget/
     ranking/              # Planned
       scoring.py
   tests/
-    pair_search/
+    cancer_resolution/
       __init__.py
       test_cancer.py
       test_depmap.py
+    pair_evidence/
+      __init__.py
+      test_crispr.py
+      test_synlethdb.py
+      test_synergy.py
     fixtures/             # Planned
   tmp/
     AGENTS.md             # Local agent rules alongside temporary scripts

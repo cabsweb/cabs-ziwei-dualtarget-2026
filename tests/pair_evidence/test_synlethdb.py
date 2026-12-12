@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from tools.pair_search.synlethdb import API, search_synlethdb, _graph_seeds
+from tools.pair_evidence.synlethdb import API, _graph_seeds, search_synlethdb
 
 
 CANCER = {
@@ -43,7 +43,7 @@ def response(payload):
 class SynLethDBTests(unittest.TestCase):
     """Verify the live wire format and source failure behavior."""
 
-    @patch("tools.pair_search.synlethdb.requests.Session")
+    @patch("tools.pair_evidence.synlethdb.requests.Session")
     def test_reads_graph_seeds_then_queries_pairs(self, session):
         """Pass graph seed symbols to the public partner GET endpoint.
 
@@ -85,7 +85,7 @@ class SynLethDBTests(unittest.TestCase):
         self.assertEqual(get.call_args.args[0], f"{API}/search_sl")
         self.assertEqual(get.call_args.kwargs["params"], {"gene": "BRAF"})
 
-    @patch("tools.pair_search.synlethdb.requests.Session")
+    @patch("tools.pair_evidence.synlethdb.requests.Session")
     def test_no_seeds_means_no_coverage(self, session):
         """Distinguish an uncovered seed lookup from an empty partner array.
 
@@ -105,7 +105,7 @@ class SynLethDBTests(unittest.TestCase):
         )
         self.assertEqual(result["report"]["status"], "empty")
 
-    @patch("tools.pair_search.synlethdb.requests.Session")
+    @patch("tools.pair_evidence.synlethdb.requests.Session")
     def test_preserves_results_when_one_gene_request_fails(self, session):
         """Keep evidence from successful GETs and mark the result incomplete.
 

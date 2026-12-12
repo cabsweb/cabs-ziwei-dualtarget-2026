@@ -6,7 +6,10 @@ import re
 
 import requests
 
-from .depmap import index_cell_line_names, normalize_cell_line
+from ..cancer_resolution.depmap import (
+    index_cell_line_names,
+    normalize_cell_line,
+)
 
 
 API = "https://api2.synlethdb.com/api"

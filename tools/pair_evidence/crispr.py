@@ -9,7 +9,10 @@ from zipfile import BadZipFile
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from .depmap import index_cell_line_names, normalize_cell_line
+from ..cancer_resolution.depmap import (
+    index_cell_line_names,
+    normalize_cell_line,
+)
 
 
 SHEET = "Table S4"

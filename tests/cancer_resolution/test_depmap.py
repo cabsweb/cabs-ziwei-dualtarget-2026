@@ -5,7 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.pair_search.depmap import find_cell_models, index_cell_line_names
+from tools.cancer_resolution.depmap import (
+    find_cell_models,
+    index_cell_line_names,
+)
 
 
 HEADER = (
