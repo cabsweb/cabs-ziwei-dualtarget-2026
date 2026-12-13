@@ -10,11 +10,11 @@ from ..cancer_resolution.depmap import (
     index_cell_line_names,
     normalize_cell_line,
 )
+from .seed import find_seed_genes
 
 
 API = "https://api2.synlethdb.com/api"
 VERSION = "3.0"
-DISEASE_RELATION = "Gene_associatedWith_Disease"
 EXPERIMENTAL_SOURCES = {"CRISPR/CRISPRi", "RNAi", "Drug inhibition"}
 
 
@@ -38,59 +38,6 @@ def _get_json(session: requests.Session, route: str, **params):
     response = session.get(f"{API}{route}", params=params, timeout=(5, 15))
     response.raise_for_status()
     return response.json()
-
-
-def _graph_seeds(
-    session: requests.Session, cancer: dict
-) -> list[tuple[str, str]]:
-    """Look for disease-associated seeds in the public graph response.
-
-    Parameters
-    ----------
-    session : requests.Session
-        HTTP session for graph requests.
-    cancer : dict
-        Resolved cancer name and aliases.
-
-    Returns
-    -------
-    list of tuple
-        Gene symbols and the source disease ID for each association.
-    """
-    # Use the resolved OncoTree name and aliases as candidate node names.
-    # For example, MEL supplies Melanoma through the OncoTree catalog.
-    names = (cancer["name"], *cancer.get("aliases", []))
-    # SynLethDB matches node names exactly. Try each original spelling and
-    # its case-folded form, such as Melanoma and melanoma, once each.
-    stored_names = dict.fromkeys(
-        variant for name in names for variant in (name, name.casefold())
-    )
-    for name in stored_names:
-        graph = _get_json(
-            session, "/find/", name=name, steps=1,
-            cancer_types=DISEASE_RELATION,
-        )
-        if not isinstance(graph, dict):
-            raise ValueError("Expected a SynLethDB graph object.")
-        nodes = {node["id"]: node for node in graph["nodes"]}
-        # Require a disease or cancer node with the requested name.
-        # For example, Melanoma can also label a phenotype node.
-        diseases = {
-            node_id: node["properties"].get("id") or name
-            for node_id, node in nodes.items()
-            if {"Disease", "Cancer"}.intersection(node["labels"])
-            and node["properties"]["name"] == name
-        }
-        seeds = set()
-        for edge in graph["edges"]:
-            if edge["type"] != DISEASE_RELATION or edge["end"] not in diseases:
-                continue
-            gene = nodes.get(edge["start"], {})
-            if "Gene" in gene.get("labels", []):
-                seeds.add((gene["properties"]["name"], diseases[edge["end"]]))
-        if seeds:
-            return sorted(seeds)
-    return []
 
 
 def _cancer_key(value: str) -> str:
@@ -198,13 +145,13 @@ def search_synlethdb(
     Parameters
     ----------
     cancer : dict
-        Resolved cancer record with name, code, aliases, and descendant codes.
+        The Cancer record returned by resolve_cancer().
     cell_models : list of dict
-        Scoped DepMap cell models for experimental context matching.
+        The DepMap cell models returned by find_cell_models().
     seed_lookup : callable, optional
         Configured cancer-to-gene lookup returning (symbol, disease ID)
-        pairs. The default checks the SynLethDB graph, whose public
-        expansion is bounded and follows outgoing edges.
+        pairs. The default is seed.find_seed_genes(), which queries Open
+        Targets for up to five associations.
 
     Returns
     -------
@@ -218,9 +165,14 @@ def search_synlethdb(
 
         {
             "records": [{
-                "gene_a": "BRCA1", "gene_b": "PARP2",
+                "gene_a": "GENE_ID1", "gene_b": "GENE_ID2",
                 "cancer_match": "indirect", "confidence_score": 0.87,
-                "synergy_score": None
+                "synergy_score": None,
+                "references": [{
+                    "source_database": "SynLethDB",
+                    "seed_gene": "GENE_ID1",
+                    "seed_disease_id": "DISEASE_ID1",
+                }]
             }],
             "report": {
                 "status": "ok", "record_count": 1, "message": None,
@@ -245,12 +197,11 @@ def search_synlethdb(
     errors = []
     with requests.Session() as session:
         try:
-            seeds = (
-                _graph_seeds(session, cancer)
-                if seed_lookup is None else seed_lookup(cancer)
-            )
+            # Use Open Targets for the cancer-to-gene step. Keep the
+            # injected provider available for alternate sources and tests.
+            lookup = find_seed_genes if seed_lookup is None else seed_lookup
             by_gene = {}
-            for symbol, disease_id in seeds:
+            for symbol, disease_id in lookup(cancer):
                 by_gene.setdefault(symbol, set()).add(disease_id)
         except (
             requests.RequestException, ValueError, KeyError, TypeError,

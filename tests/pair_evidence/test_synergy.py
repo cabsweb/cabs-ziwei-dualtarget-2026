@@ -55,6 +55,28 @@ class ResolveEvidenceTargetsTests(unittest.TestCase):
             self.assertEqual(resolve_evidence_targets([]), {})
         resolve.assert_not_called()
 
+    def test_uniprot_accession_filter_only_for_accessions(self):
+        """Pass UniProt a valid filter for each source identifier."""
+        evidence = [{"gene_a": "BRAF", "gene_b": "p00533"}]
+        with patch("tools.idmap.requests.get") as get:
+            response = get.return_value
+            response.json.return_value = {"results": [{
+                "primaryAccession": "P15056",
+                "genes": [{"geneName": {"value": "BRAF"}}],
+            }]}
+            response.headers = {}
+            response.links = {}
+            targets = resolve_evidence_targets(evidence)
+
+        query_a, query_b = [
+            call.kwargs["params"]["query"] for call in get.call_args_list
+        ]
+        self.assertEqual(
+            query_a, "gene_exact:BRAF AND organism_id:9606 AND reviewed:true"
+        )
+        self.assertIn("accession:P00533", query_b)
+        self.assertTrue(targets["BRAF"]["found"])
+
 
 class MergeSynergyTests(unittest.TestCase):
     """Check canonical pair formation and evidence preservation."""

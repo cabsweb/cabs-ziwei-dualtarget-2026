@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from tools.pair_evidence.synlethdb import API, _graph_seeds, search_synlethdb
+from tools.pair_evidence.synlethdb import API, search_synlethdb
 
 
 CANCER = {
@@ -13,7 +13,7 @@ CANCER = {
     "aliases": [], "descendant_codes": [],
 }
 MODEL = {"depmap_id": "ACH-000219", "name": "A-375", "aliases": ["A375"]}
-DISEASE_ID = "DOID:1909"
+DISEASE_ID = "MONDO_0005105"
 EDGE = {
     "x_name": "BRAF", "y_name": "PARTNER", "score": "0.68",
     "edge_index": "123", "relation": "SL", "cancers": "",
@@ -44,35 +44,24 @@ class SynLethDBTests(unittest.TestCase):
     """Verify the live wire format and source failure behavior."""
 
     @patch("tools.pair_evidence.synlethdb.requests.Session")
-    def test_reads_graph_seeds_then_queries_pairs(self, session):
-        """Pass graph seed symbols to the public partner GET endpoint.
+    @patch("tools.pair_evidence.synlethdb.find_seed_genes")
+    def test_reads_default_seeds_then_queries_pairs(
+        self, seed_lookup, session
+    ):
+        """Pass Open Targets seed symbols to the public partner GET endpoint.
 
         Parameters
         ----------
+        seed_lookup : unittest.mock.Mock
+            Mock default cancer-to-gene lookup.
         session : unittest.mock.Mock
             Mock HTTP session factory.
         """
         get = session.return_value.__enter__.return_value.get
-        get.side_effect = [
-            response({
-                "nodes": [
-                    {"id": 1, "labels": ["Cancer"], "properties": {
-                        "name": "melanoma", "id": DISEASE_ID,
-                    }},
-                    {
-                        "id": 2, "labels": ["Gene"],
-                        "properties": {"name": "BRAF"},
-                    },
-                ],
-                "edges": [{
-                    "type": "Gene_associatedWith_Disease",
-                    "start": 2,
-                    "end": 1,
-                }],
-            }),
-            response([EDGE, {**EDGE, "relation": "NONSL"}]),
-        ]
+        seed_lookup.return_value = [("BRAF", DISEASE_ID)]
+        get.return_value = response([EDGE, {**EDGE, "relation": "NONSL"}])
         result = search_synlethdb(CANCER, [MODEL])
+        seed_lookup.assert_called_once_with(CANCER)
         self.assertEqual(result["report"]["record_count"], 1)
         evidence, = result["records"]
         self.assertEqual(evidence["cancer_match"], "direct")
@@ -81,29 +70,34 @@ class SynLethDBTests(unittest.TestCase):
         self.assertIsNone(evidence["synergy_score"])
         reference, = evidence["references"]
         self.assertEqual(reference["seed_disease_id"], DISEASE_ID)
-        self.assertEqual(get.call_args_list[0].args[0], f"{API}/find/")
-        self.assertEqual(get.call_args.args[0], f"{API}/search_sl")
-        self.assertEqual(get.call_args.kwargs["params"], {"gene": "BRAF"})
+        get.assert_called_once_with(
+            f"{API}/search_sl", params={"gene": "BRAF"}, timeout=(5, 15)
+        )
 
     @patch("tools.pair_evidence.synlethdb.requests.Session")
-    def test_no_seeds_means_no_coverage(self, session):
+    @patch("tools.pair_evidence.synlethdb.find_seed_genes")
+    def test_no_seeds_means_no_coverage(self, seed_lookup, session):
         """Distinguish an uncovered seed lookup from an empty partner array.
 
         Parameters
         ----------
+        seed_lookup : unittest.mock.Mock
+            Mock default cancer-to-gene lookup.
         session : unittest.mock.Mock
             Mock HTTP session factory.
         """
         get = session.return_value.__enter__.return_value.get
-        get.return_value = response({"nodes": [], "edges": []})
+        seed_lookup.return_value = []
         result = search_synlethdb(CANCER, [])
         self.assertEqual(result["report"]["status"], "no_coverage")
         self.assertEqual(result["records"], [])
+        get.assert_not_called()
         get.return_value = response([])
         result = search_synlethdb(
             CANCER, [], seed_lookup=Mock(return_value=[("BRAF", DISEASE_ID)])
         )
         self.assertEqual(result["report"]["status"], "empty")
+        seed_lookup.assert_called_once_with(CANCER)
 
     @patch("tools.pair_evidence.synlethdb.requests.Session")
     def test_preserves_results_when_one_gene_request_fails(self, session):
@@ -130,32 +124,16 @@ class SynLethDBTests(unittest.TestCase):
         self.assertEqual(evidence["evidence_type"], "prediction")
         self.assertEqual(evidence["cancer_match"], "indirect")
     
-    def test_graph_seed(self):
-        """Try both spellings and return no seeds for a node without edges."""
-        session = Mock(spec=requests.Session)
-        session.get.side_effect = [
-            response({"nodes": [], "edges": []}),
-            response({
-                "nodes": [{
-                    "id": 121378,
-                    "labels": ["Disease"],
-                    "properties": {
-                        "name": "lung adenocarcinoma",
-                        "id": "MONDO:0005061",
-                    },
-                }],
-                "edges": [],
-            }),
-        ]
-
-        cancer = {"name": "Lung Adenocarcinoma", "aliases": []}
-        self.assertEqual(_graph_seeds(session, cancer), [])
-        queried_names = [
-            call.kwargs["params"]["name"] for call in session.get.call_args_list
-        ]
-        self.assertEqual(
-            queried_names, ["Lung Adenocarcinoma", "lung adenocarcinoma"]
-        )
+    def test_seed_failure_is_reported_before_partner_requests(self):
+        """Keep a seed API failure distinct from a successful empty lookup."""
+        lookup = Mock(side_effect=requests.Timeout("seed lookup timed out"))
+        with patch(
+            "tools.pair_evidence.synlethdb.requests.Session"
+        ) as session:
+            result = search_synlethdb(CANCER, [], seed_lookup=lookup)
+        session.return_value.__enter__.return_value.get.assert_not_called()
+        self.assertEqual(result["report"]["status"], "error")
+        self.assertIn("seed lookup timed out", result["report"]["message"])
 
 
 if __name__ == "__main__":

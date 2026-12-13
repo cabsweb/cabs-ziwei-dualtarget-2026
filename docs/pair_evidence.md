@@ -22,7 +22,8 @@ The application supplies these inputs to the pair evidence adapters through conf
 | Input | Type and required content | Use |
 | --- | --- | --- |
 | `data/raw/CRISPR_scan.xlsx` | Published study workbook with cell-line labels, reported pair hits, and interaction measurements | Retrieve hits for matched cell lines. Read the study's processed results and hit calls. |
-| SynLethDB | Versioned HTTP responses for disease lookup, disease-associated genes, and synthetic-lethal partners | Find candidate pairs through cancer-associated seed genes and retrieve reported experimental context and citations. See the adapter status below for the current seed lookup limitation. |
+| Open Targets | GraphQL disease search and ranked disease–target associations | Resolve the cancer to an Open Targets disease ID and supply seed genes. |
+| SynLethDB | Versioned HTTP responses for gene-to-partner lookup | Retrieve pair records and their reported context and citations for each seed. |
 | UniProt | Reviewed human protein identifiers, canonical symbols, and cross-references through the existing resolver | Convert source gene identifiers into the target records needed by downstream stages. |
 
 ## Data flow and module boundaries
@@ -32,7 +33,8 @@ The application supplies these inputs to the pair evidence adapters through conf
 | Order | Module and function                                                                               | Input                                                                                                            | Output and next consumer                                                                                                                                     |
 | ----- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 3a    | `tools/pair_evidence/crispr.py` · `search_combinatorial_crispr(cancer, cell_models, workbook)`    | Resolved `Cancer`, `CellModel` list, and configured workbook path                                                | `SourceResult` with one `EvidenceRecord` per qualifying pair and screened cell line.                                                                         |
-| 3b    | `tools/pair_evidence/synlethdb.py` · `search_synlethdb(cancer, cell_models)`                      | Resolved `Cancer` and available `CellModel` records                                                              | `SourceResult` with partner evidence, seed provenance, and any source or mapping error. This path can run without local cell models.                         |
+| 3b    | `tools/pair_evidence/seed.py` · `find_seed_genes(cancer, limit=5)` | `Cancer` from `resolve_cancer()` | Ranked list of `(gene_symbol, disease_id)` tuples. Example with placeholders: `[("GENE_ID1", "DISEASE_ID1")]`. |
+| 3c    | `tools/pair_evidence/synlethdb.py` · `search_synlethdb(cancer, cell_models)` | Resolved `Cancer`, available `CellModel` records, and seeds supplied by the default lookup or a `seed_lookup` override. | `SourceResult` with pair evidence, seed provenance, and any source or mapping error. This path can run without local cell models. |
 | 4     | `tools/pair_evidence/synergy.py` · `resolve_evidence_targets(evidence_records)`                   | Combined evidence from both adapters                                                                             | Calls the existing `tools/identifiers.resolve_targets()` once per distinct source symbol per run. Returns resolver records keyed by original source symbols. |
 | 5     | `tools/pair_evidence/synergy.py` · `merge_synergy(cancer_id, evidence_records, resolved_targets)` | Selected cancer code, combined `EvidenceRecord` list, and mapping from original gene symbols to resolver records | `TargetPair` and `UnresolvedPair` lists. The pipeline adds these to the final result alongside source reports.                                               |
 
@@ -52,7 +54,7 @@ In the shapes below, `?` marks a field whose value may be null. Array fields are
 ### Matching and evidence rules
 
 - Use the CRISPR workbook's author-reported cell-line hits. The study applies a mean normalized interaction score below −0.5 and FDR below 0.01, with single-gene essentiality exclusions. Preserve the original interaction measurements. [Study methods](https://doi.org/10.1186/s13059-025-03737-w) · [Supplementary workbook](https://doi.org/10.6084/m9.figshare.30162350)
-- For SynLethDB, map the cancer to the database disease, fetch associated genes, and search for partners using each seed gene symbol or ID. For example, the published interface finds BRCA1 through breast cancer and then PARP2 through BRCA1. `Model.csv` supports cell-line matching and plays no role in selecting seed genes. [SynLethDB 2.0 case study](https://doi.org/10.1093/database/baac030)
+- For SynLethDB, first match the cancer's canonical name or aliases to a unique Open Targets disease. Use the first page of up to five associations, ranked by score with indirect evidence given zero weight. Use the returned gene symbols to search SynLethDB. `Model.csv` provides cell-line context for evaluating pair evidence. [Open Targets association API](https://community.opentargets.org/t/platform-graphql-api-changes/2143)
 - Mark evidence `direct` when its experimental cancer or cell line matches the selected scope, `indirect` when the link comes through a disease-associated seed or other indirect context, and `unknown` when the context cannot be established. Store database confidence separately from measured synergy and keep FDR separate from raw p-values.
 - Resolve each distinct source gene once per run, comparing trimmed symbols case-insensitively. Collapse A–B and B–A at the protein-pair level. Send missing or ambiguous mappings and same-protein pairs to `unresolved_pairs`.
 - Merge observations with matching context and measurements when they share a record ID within a database release or an explicit `experiment_id` (optional string). An adapter may supply the latter when it can verify the same experiment across sources. A shared publication ID alone is insufficient. Preserve distinct source references and keep separate experiments, cell lines, and conflicting measurements.
@@ -61,11 +63,28 @@ In the shapes below, `?` marks a field whose value may be null. Array fields are
 ## Verification
 
 - Check one cancer with workbook coverage and one outside the local study. Verify that author-reported hits and original score fields survive normalization.
-- Test the SynLethDB disease-to-gene and gene-to-partner calls, missing disease mapping, and source failure. The 3.0 REST partner endpoint returns an array without a pagination parameter.
+- Test Open Targets disease matching and seed limits, SynLethDB gene-to-partner calls, missing disease mapping, and source failure. The 3.0 REST partner endpoint returns an array without a pagination parameter.
 - Test reverse-order pairs, one experiment indexed by both sources, independent experiments in the same cell line, and a pair with ambiguous protein mapping.
+
+### Live MEL smoke tests
+
+Run the commands below from the repository root. The default suite runs the offline tests. The second command explicitly selects [the live MEL suite](../tests/pair_evidence/smoke_mel_pipeline.py).
+
+```bash
+project_python="/media/david-he/数据/何子崴万死/研修生/增强比色核酸扩增/Code_Environment/venv/bin/python3"
+"$project_python" -B -m unittest discover -s tests
+"$project_python" -B -m unittest discover -s tests -p smoke_mel_pipeline.py -v
+```
+
+The live suite runs two checks:
+
+- Directly call `find_seed_genes()` for MEL and verify the five seed genes from the pinned Open Targets release: `BRAF`, `CDKN2A`, `MAP2K1`, `PTEN`, and `MAP2K2`, each linked to `MONDO_0005105`.
+- Resolve MEL through OncoTree, select models from the local DepMap data, and read the CRISPR workbook. Run SynLethDB through its default Open Targets seed lookup and check the returned provenance. A bounded sample of evidence from both sources goes through live UniProt resolution and pair merging.
+
+The live suite requires access to OncoTree, Open Targets, SynLethDB, and UniProt, plus `data/raw/Model.csv` and `data/raw/CRISPR_scan.xlsx`.
 
 ### Adapter status
 
 The local CRISPR adapter reads Table S4. It requires `is_bassik_hit = 1`, `mean_norm_gi < -0.5`, and `0 <= fdr < 0.01`. The source report counts any flagged rows excluded by those numeric checks. The adapter preserves `mean_norm_gi`, the lower-tail p-value `plow`, and `fdr`.
 
-SynLethDB 3.0 serves gene partners at `GET /api/search_sl?gene=...`. The public `GET /api/find/` graph endpoint follows outgoing edges, while `Gene_associatedWith_Disease` points from a gene to a disease. Live cancer-node checks returned no seed genes. The adapter reports `no_coverage` when the graph returns no seeds and accepts an injected `seed_lookup(cancer)` that supplies (gene symbol, disease ID) pairs. The partner endpoint can be used without any local cell models. [SynLethDB REST guide](https://www.synlethdb.com/help/guide/rest-api)
+The default seed provider uses the pinned Open Targets 26.12 GraphQL endpoint. It prefers an exact canonical-name match, then checks aliases if the canonical name has no exact match. It skips ambiguous mappings. SynLethDB 3.0 serves partners at `GET /api/search_sl?gene=...`. Its adapter reports `no_coverage` for an empty seed list and `error` when seed lookup fails. It accepts an injected `seed_lookup(cancer)` to supply seeds from another source. The partner endpoint works without local cell models. [SynLethDB REST guide](https://www.synlethdb.com/help/guide/rest-api)

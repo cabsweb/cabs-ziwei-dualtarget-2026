@@ -27,7 +27,8 @@ Names describe the proposed functions; no implementation exists in this specific
 | Function                     | Input                            | Output                                                                          |
 | ---------------------------- | -------------------------------- | ------------------------------------------------------------------------------- |
 | resolve_cancer               | Cancer name                      | Standardized cancer and relevant cell models                                    |
-| search_synlethdb             | Cancer                           | Candidate pairs and evidence                                                    |
+| find_seed_genes              | Resolved cancer, optional limit  | Up to five ranked Open Targets (gene symbol, disease ID) seeds by default       |
+| search_synlethdb             | Resolved cancer and cell models  | Candidate pairs and evidence, using Open Targets seeds by default               |
 | search_combinatorial_crispr  | Cancer/cell models               | Direct genetic interaction records                                              |
 | search_sl_benchmark          | Cancer                           | Supplementary labelled pairs                                                    |
 | search_paralog_benchmarks    | Cancer                           | Supplementary genetic interaction records                                       |
@@ -152,6 +153,7 @@ dualtarget/
       depmap.py
     pair_evidence/        # Evidence retrieval and protein-pair merging
       crispr.py
+      seed.py             # Open Targets cancer-to-gene lookup
       synlethdb.py
       synergy.py
     safety/
@@ -174,7 +176,9 @@ dualtarget/
       test_depmap.py
     pair_evidence/
       __init__.py
+      smoke_mel_pipeline.py  # Opt-in live MEL integration tests
       test_crispr.py
+      test_seed.py
       test_synlethdb.py
       test_synergy.py
     fixtures/             # Planned

@@ -10,8 +10,11 @@ Future development may include spatial proximity, whole genome scan for sythetic
 ```mermaid
 flowchart TD
  A[Cancer input] --> B[Resolve cancer and cell models]
- B --> C[Retrieve synergistic pairs]
- C --> D[Resolve gene and protein identifiers]
+ B --> C1[Retrieve local CRISPR hits]
+ B --> C2[Find seed genes with Open Targets]
+ C2 --> C3[Retrieve SynLethDB partners]
+ C1 --> D[Resolve proteins and merge pair evidence]
+ C3 --> D
  D --> E[Assess each protein target]
  E --> F{Excluded by pair safety rule?}
  F -- Yes --> G[Exclude pair]
@@ -24,6 +27,10 @@ flowchart TD
  M -- Yes --> N[Reference cases]
  M -- No --> O[Research opportunities]
 ```
+
+### Pair evidence retrieval
+
+The local CRISPR branch uses the resolved cancer and its DepMap cell models to select workbook hits. The SynLethDB branch retrieves up to five ranked seed genes for the resolved cancer from Open Targets, then requests each gene's partners from SynLethDB. A seed association identifies which genes to search. Pair evidence and its cancer context come from the retrieved records. See [pair evidence retrieval and merging](pair_evidence.md).
 
 ### Target safety screening
 
