@@ -56,7 +56,7 @@ flowchart TD
 
 The local CRISPR branch uses the resolved cancer and its DepMap cell models to select workbook hits. The SynLethDB branch retrieves up to five ranked seed genes for the resolved cancer from Open Targets, then requests each gene's partners from SynLethDB. A seed association identifies which genes to search. Pair evidence and its cancer context come from the retrieved records. See [pair evidence retrieval and merging](pair_evidence.md).
 
-### RIPTAC-like pathway
+### RIPTAC-like pathway pair generation
 
 Classical RIPTAC requires an anchor protein and a pan-essential effector protein.  These protein does not need to be disease drivers. RIPTAC binds the two protein and disrupts the function of effector protein to kill the target cells. In our case, the anchor protein must be cancer-specific and pass safety screening, while the effector protein can be a cancer driver or pan-essential protein, preferrably with cancer dependency. 
 
@@ -72,6 +72,17 @@ Cancer specificity is evaluated using:
 3. Tumor vs. highest-expressing normal tissue fold change (>= two folds)
 4. Tumor expression coverage (>= 50%).
 Threshold are initial values and need to be adjusted after pre-processing datasets
+
+Afterwards, we check if the proteins are located in the same or potentially overlapped cell compartment from HPA sub-cellular co-localization and if the proteins are co-expressed in the cancer cell model from DepMap RNA expression. Proteins are separated into
+- Anchor pool A: proteins satisfying S = True.
+- Effector pool E: proteins satisfying L = True.
+
+Generate candidate anchor–effector orientations:
+
+$$
+P = \{(a, e) | a in A, e in E, a != e\}
+$$
+
 *Assignment rule*
 
 | Protein A | Protein B | Anchor                   | Effector      |
@@ -89,7 +100,7 @@ Report each target's component scores, findings, evidence references, screening 
 
 ### Target safety (RIPTAC-like)
 
-We assign the protein passing safety screening as the anchor. If both proteins are cancer-specific and lethal, either protein can serve as the anchor. In this case, at least one protein must pass safety screening. The pair is excluded if neither eligible anchor passes safety screening.
+We assign the cancer-specific protein passing safety screening as the anchor. If both proteins are cancer-specific and lethal, either protein can serve as the anchor. In this case, at least one protein must pass safety screening. The pair is excluded if neither eligible anchor passes safety screening.
 *Exclusion rules*
 
 | Protein A safety      | Protein B safety | Decision                             |
