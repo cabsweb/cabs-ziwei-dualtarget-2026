@@ -1,16 +1,36 @@
 # Technical specification
 
-Working data structure and function inventory from the project discussion. Exact source schemas, implementation interfaces, numerical thresholds and ranking weights are not finalized.
+This specification records the current cancer-resolution and pair-evidence interfaces. It also tracks proposed downstream records, functions, and ranking measures.
 
 ## Data structures
 
-| Record               | Fields                                                                                                                                                                                               |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cancer               | cancer_id, name, ontology_id, aliases                                                                                                                                                                |
-| Cell model           | model_id, name, cancer_id, DepMap_id                                                                                                                                                                 |
-| Target               | gene_symbol, HGNC_id, UniProt_id, aliases                                                                                                                                                            |
-| Pair                 | pair_id, target_a, target_b, cancer_id                                                                                                                                                               |
-| Synergy evidence     | pair_id, cancer_type, cell_line, synergy_score, score_method, confidence_score, p_value, evidence_type, cancer_match, source_database, pmid_doi                                                      |
+### Implemented cancer-resolution and pair-evidence contracts
+
+These records are Python dictionaries unless the table specifies another type. Nullable fields are present with a value of `None`. The optional `experiment_id` may be absent.
+
+| Record | Fields and types |
+| --- | --- |
+| OncoTree catalog | `version: str`, `tumor_types: list[dict]`. Each tumor type has `code: str`, `name: str`, and optional `parent` and `aliases` fields. |
+| `CancerResolution` | `status` is `resolved`, `ambiguous`, `not_found`, `invalid`, or `error`. Also contains nullable `cancer: Cancer`, `alternatives: list[Cancer]`, and nullable `message: str`. |
+| `Cancer` | `cancer_id: str` (OncoTree code), `name: str`, `aliases: list[str]`, `ontology_version: str`, and `descendant_codes: list[str]`. |
+| `CellModel` | `depmap_id: str`, `name: str`, `aliases: list[str]`, and `oncotree_code: str`. |
+| Seed | A `tuple[str, str]` containing `(gene_symbol, disease_id)`. The default seed provider uses the Open Targets disease ID. |
+| `SourceReport` | `status` is `ok`, `empty`, `no_coverage`, or `error`. Also contains `record_count: int`, nullable `message: str`, and `unmatched_cell_lines: list[str]`. An error may accompany partial SynLethDB results. |
+| `SourceResult` | `records: list[EvidenceRecord]` and `report: SourceReport`. |
+| `SourceReference` | `source_database: str` and nullable string fields `source_version`, `source_record_id`, `pmid_doi`, `seed_gene`, and `seed_disease_id`. |
+| `EvidenceRecord` | `gene_a`, `gene_b`, `evidence_type`, and `cancer_match` are strings. Nullable strings are `reported_cancer`, `cell_line`, `depmap_id`, and `score_method`. Nullable floats are `synergy_score`, `confidence_score`, `p_value`, and `fdr`. Also contains `references: list[SourceReference]` and may include an explicit `experiment_id: str` for merging. |
+| Target resolution | The [shared protein resolver record](#shared-protein-identifier-resolution). Resolved records use `uniprot_id` and nullable `hgnc_id` and `ensembl_id`. |
+| `TargetPair` | `pair_id: str` joins the two sorted UniProt accessions with `:`. Also contains `cancer_id: str`, resolved target dictionaries `target_a` and `target_b`, and `evidence: list[EvidenceRecord]`. |
+| `UnresolvedPair` | `gene_a: str`, `gene_b: str`, `evidence: list[EvidenceRecord]`, `target_resolutions: dict[str, dict]` keyed by original source symbol, and `reason` (`unresolved_target` or `same_protein`). |
+
+The OncoTree `cancer_id` scopes the search. The Open Targets `seed_disease_id` records where a seed came from. The evidence field `reported_cancer` preserves the source's own cancer annotation. The current adapters emit `direct` or `indirect` for `cancer_match`. The broader evidence contract also allows `unknown`.
+
+A–B and B–A represent the same unordered pair. Merge observations with matching context and measurements only when a versioned source record or explicit experiment ID links them. Preserve separate experiments and their references.
+
+### Downstream records
+
+| Record | Fields |
+| --- | --- |
 | Target safety        | target_id, safety_score, red_flags, safety_status, findings, severity, evidence_source, reference, exclusion_reason                                                                                  |
 | Compound             | compound_id, compound_name, SMILES, InChIKey, modality, availability, supplier, catalogue_id, synthesis_reference                                                                                    |
 | Degradation evidence | compound_id, target_id, E3_ligase, DC50, DC50_unit, Dmax, cell_line, reference, source_database                                                                                                      |
@@ -18,22 +38,31 @@ Working data structure and function inventory from the project discussion. Exact
 | Literature evidence  | pair_id, query, search_date, publication_id, title, evidence_category, finding, source_url                                                                                                           |
 | Pair assessment      | pair_id, safety_status, coverage, compound_ids_a, compound_ids_b, research_maturity, novelty_status, category, flags, score, evidence_references                                                     |
 
-A–B and B–A represent the same unordered pair. Preserve separate experiments, avoid counting duplicated records from multiple databases as independent evidence. A compound may have multiple targets and activity measurements. Distinguish E3 recruiters from degraded substrates.
+A compound may have multiple targets and activity measurements. Distinguish E3 recruiters from degraded substrates.
 
 ## Functions
 
-Names describe the proposed functions; no implementation exists in this specification.
+### Implemented cancer-resolution and pair-evidence functions
+
+| Function | Input | Output |
+| --- | --- | --- |
+| `resolve_cancer(query, catalog)` | Cancer name or OncoTree code, plus the versioned OncoTree catalog | `CancerResolution`. Resolve the cancer before selecting models or searching for evidence. |
+| `find_cell_models(cancer, model_csv)` | Resolved `Cancer` and a CSV path. DepMap metadata requires `ModelID`, `OncotreeCode`, and `CellLineName`. | Tuple of `list[CellModel]` and `SourceReport`. |
+| `search_combinatorial_crispr(cancer, cell_models, workbook)` | Resolved `Cancer`, selected models, and a path to the CRISPR workbook | `SourceResult` with one evidence observation per qualifying pair and screened cell line. |
+| `find_seed_genes(cancer, *, limit=5)` | Resolved `Cancer` and optional positive limit | Ranked list of seed tuples. An unmatched or ambiguous disease yields an empty list. |
+| `search_synlethdb(cancer, cell_models, *, seed_lookup=None)` | Resolved `Cancer`, a model list that may be empty, and an optional callable accepting the cancer and yielding seed tuples | `SourceResult` with partner evidence and seed provenance. By default it calls `find_seed_genes()`. |
+| `resolve_targets(identifiers)` | Iterable of gene symbols, aliases, or UniProt accessions | List of resolver dictionaries in the original input order. |
+| `resolve_evidence_targets(evidence_records)` | Combined `list[EvidenceRecord]` from both adapters | `dict[str, dict]` mapping original source symbols to resolver records, including failures. |
+| `merge_synergy(cancer_id, evidence_records, resolved_targets)` | OncoTree code, combined evidence, and the symbol-keyed resolver mapping | Tuple of `list[TargetPair]` and `list[UnresolvedPair]`. |
+
+The planned `search_target_pairs(cancer_query)` orchestration function will assemble `query`, `resolution`, `cell_models`, `pairs`, `unresolved_pairs`, and `sources`. The `sources` mapping will use `depmap`, `crispr`, and `synlethdb` keys. Its reports may also use `not_run` for sources that were skipped. See the [cancer-resolution guide](cancer_resolution.md) and [pair-evidence guide](pair_evidence.md).
+
+### Downstream and planned functions
 
 | Function                     | Input                            | Output                                                                          |
 | ---------------------------- | -------------------------------- | ------------------------------------------------------------------------------- |
-| resolve_cancer               | Cancer name                      | Standardized cancer and relevant cell models                                    |
-| find_seed_genes              | Resolved cancer, optional limit  | Up to five ranked Open Targets (gene symbol, disease ID) seeds by default       |
-| search_synlethdb             | Resolved cancer and cell models  | Candidate pairs and evidence, using Open Targets seeds by default               |
-| search_combinatorial_crispr  | Cancer/cell models               | Direct genetic interaction records                                              |
 | search_sl_benchmark          | Cancer                           | Supplementary labelled pairs                                                    |
 | search_paralog_benchmarks    | Cancer                           | Supplementary genetic interaction records                                       |
-| resolve_targets              | Target identifiers               | Standard gene and protein identifiers                                           |
-| merge_synergy                | Evidence records                 | Deduplicated pairs with supporting records                                      |
 | assess_target_safety         | Target, optional disease        | Component scores, screening status, genetic red flags and supporting evidence   |
 | filter_unsafe_pairs          | Pairs and safety results         | Remaining pairs, excluded pairs and reasons; exclusion rule pending user review |
 | find_degraders               | Safety-screened target           | Existing glue and PROTAC records                                                |
@@ -47,7 +76,7 @@ Names describe the proposed functions; no implementation exists in this specific
 | rank_pairs                   | Eligible candidates and evidence | Ranked research opportunities                                                   |
 | run_screen                   | Cancer query                     | Final report with source references                                             |
 
-Execution order: synergy retrieval → identifier mapping → safety assessment → apply safety exclusion rule (pending definition) → degrader lookup → specificity → novelty/conjugation literature → classify/rank/report. No degrader lookup for pairs excluded on safety grounds.
+Execution order: cancer and model resolution → CRISPR retrieval and seeded SynLethDB retrieval → protein resolution and evidence merging → safety assessment → pair safety exclusion (pending definition) → degrader lookup → specificity → novelty and conjugation literature → classification, ranking, and reporting. Pairs excluded by the safety rule skip degrader lookup.
 
 ## Variables and evidence definitions
 

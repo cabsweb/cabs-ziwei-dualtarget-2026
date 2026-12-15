@@ -38,16 +38,16 @@ Call `assess_target_safety(target, disease=None)` for both resolved proteins bef
 
 Report each target's component scores, findings, evidence references, screening status, and genetic red flags. Missing or failed evidence yields an unscored component. The aggregate safety score and pair-exclusion rule are pending validation. Once that rule is defined, excluded pairs will skip degrader lookup. See the [safety checker guide](safety_checker.md).
 
-## Proposed score system
+## Proposed score system for SL pairs
 
 | Criterion for target pair                    | Revised weight |
 | -------------------------------------------- | -------------- |
 | Synergy strength                             | 30%            |
 | Synergy evidence quality and reproducibility | 15%            |
-| Target safety                                | 25%            |
+| Target safety                                | 15%            |
 | Research novelty                             | 15%            |
+| Cancer specificity                           | 15%            |
 | Existing compound suitability                | 10%            |
-| Cancer specificity                           | 5%             |
 | **Total**                                    | **100%**       |
 
 ## Candidate categories
