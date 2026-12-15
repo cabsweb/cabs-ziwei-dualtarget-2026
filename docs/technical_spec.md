@@ -205,7 +205,7 @@ Example return value with placeholder identifiers:
 
 Group modules by pipeline stage. Keep a source adapter in the stage that interprets its evidence, and keep shared identifier resolution and orchestration at the `tools/` level. Entries marked `Planned` describe future files or moves. Existing imports stay in service until their callers can migrate.
 
-```text
+```
 dualtarget/
   .gitignore
   app.py                  # Planned
@@ -223,9 +223,11 @@ dualtarget/
     safety_checker.md
     technical_spec.md
     workflow.md
+    RIPTAC_like_pairs.md
   tools/
     identifiers.py        # Scanner-facing target resolution
     idmap.py              # Shared protein and disease resolver
+    data_preprocess.py
     adapters/
       safety.py           # Existing scanner-facing safety import
     pipeline.py           # Planned
@@ -255,9 +257,6 @@ dualtarget/
       run_for_targetcheckup.py
     degrader_search/      # Planned
       degraders.py
-    specificity/          # Planned
-      depmap.py
-      hpa.py
     literature/           # Planned
       literature.py
     ranking/              # Planned

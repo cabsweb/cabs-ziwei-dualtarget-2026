@@ -90,10 +90,80 @@ Maintain a centralized identifier mapping table containing:
 Restrict the initial screening to protein-coding genes.
 
 Retain original source identifiers and flag unresolved or ambiguous mappings. Do not automatically expand ambiguous gene-to-protein mappings into multiple candidates.
+#### Table 1 — `normal_tissue_expression`
+
+One record per gene per normal tissue.
+
+|Field|Type|
+|---|---|
+|`ensembl_id`|String|
+|`tissue_id`|String|
+|`tissue_name`|String|
+|`median_tpm`|Float|
+|`p90_tpm`|Float|
+|`sample_count`|Integer|
+|`source`|String|
+
+This table is independent of cancer type and can be reused across all searches.
+
+#### Table 2 — `cancer_specificity`
+
+One record per gene per cancer type.
+
+|Field|Type|
+|---|---|
+|`ensembl_id`|String|
+|`gene_symbol`|String|
+|`cancer_type`|String|
+|`tumor_median_tpm`|Float|
+|`tumor_sample_count`|Integer|
+|`adjacent_normal_median_tpm`|Float / Null|
+|`healthy_normal_median_tpm`|Float / Null|
+|`adjacent_fold_change`|Float / Null|
+|`healthy_fold_change`|Float / Null|
+|`max_normal_tissue_tpm`|Float|
+|`max_normal_tissue_name`|String|
+|`systemic_fold_change`|Float|
+|`tumor_coverage`|Float|
+|`specificity_tier`|Enum|
+|`is_specific`|Boolean / Null|
+
+This is the primary table used by the screening workflow.
+
+#### Table 3 — `protein_expression_evidence`
+
+One record per gene, tissue or cancer type, and evidence source.
+
+|Field|Type|
+|---|---|
+|`ensembl_id`|String|
+|`tissue_or_cancer_type`|String|
+|`cell_type`|String / Null|
+|`measurement_type`|Enum|
+|`expression_level`|String / Null|
+|`protein_log2_fc`|Float / Null|
+|`adjusted_pvalue`|Float / Null|
+|`sample_count`|Integer / Null|
+|`reliability`|String / Null|
+|`source`|String|
+
+#### Table 4 — `cancer_model_expression`
+
+One record per gene per DepMap model, or an equivalent expression matrix.
+
+|Field|Type|
+|---|---|
+|`ensembl_id`|String|
+|`model_id`|String|
+|`cancer_type`|String|
+|`expression_tpm`|Float|
+|`source_release`|String|
+
+This table supports pair-level co-expression analysis.
 
 #### 3.2. Cancer type harmonization
 
-Create a cancer mapping table linking:
+Use the [cancer resolve tools](../tools/cancer_resolution) to create a cancer mapping table linking:
 
 - User-input cancer names and aliases.
 - Standard cancer identifiers.
@@ -113,7 +183,6 @@ Processing requirements:
 
 - Read compressed expression matrices directly.
 - Process approximately 500–1,000 genes per chunk.
-- Use float32 for bulk expression values where appropriate.
 - Process TPM and DESeq2-standardized datasets separately.
 - Match samples using sample identifiers, not column positions.
 - Calculate gene-level statistics before merging datasets.
