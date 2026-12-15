@@ -12,7 +12,10 @@ CANCER = {
     "cancer_id": "MEL", "name": "melanoma",
     "aliases": [], "descendant_codes": [],
 }
-MODEL = {"depmap_id": "ACH-000219", "name": "A-375", "aliases": ["A375"]}
+MODEL = {
+    "depmap_id": "ACH-000219", "name": "A-375", "aliases": ["A375"],
+    "oncotree_code": "MEL",
+}
 DISEASE_ID = "MONDO_0005105"
 EDGE = {
     "x_name": "BRAF", "y_name": "PARTNER", "score": "0.68",
@@ -66,12 +69,59 @@ class SynLethDBTests(unittest.TestCase):
         evidence, = result["records"]
         self.assertEqual(evidence["cancer_match"], "direct")
         self.assertEqual(evidence["depmap_id"], MODEL["depmap_id"])
+        self.assertEqual(evidence["cell_lines"], [{
+            "name": "A 375", "depmap_id": MODEL["depmap_id"],
+            "oncotree_code": "MEL",
+        }])
         self.assertEqual(evidence["confidence_score"], 0.68)
         self.assertIsNone(evidence["synergy_score"])
         reference, = evidence["references"]
         self.assertEqual(reference["seed_disease_id"], DISEASE_ID)
         get.assert_called_once_with(
             f"{API}/search_sl", params={"gene": "BRAF"}, timeout=(5, 15)
+        )
+
+    def test_preserves_all_cell_lines_and_respects_cancer_scope(self):
+        """Keep uniquely mapped and unresolved labels for specificity."""
+        lung = {
+            "name": "A-549", "aliases": [], "depmap_id": "ACH-000681",
+            "oncotree_code": "LUAD",
+        }
+        duplicate_alias = {
+            "name": "OTHER", "aliases": ["SHARED"], "depmap_id": "ACH-000999",
+            "oncotree_code": "LUAD",
+        }
+        models = [{**MODEL, "aliases": ["A375", "SHARED"]}, lung,
+                  duplicate_alias]
+        reported = "A 375; A549; SHARED; UNKNOWN; A549"
+        with patch("tools.pair_evidence.synlethdb._get_json") as get:
+            get.return_value = [
+                {**EDGE, "cell_lines": reported},
+                {**EDGE, "cell_lines": "A549"},
+                {**EDGE, "cell_lines": ""},
+            ]
+            result = search_synlethdb(
+                CANCER, models, seed_lookup=Mock(return_value=[
+                    ("BRAF", DISEASE_ID),
+                ]),
+            )
+        mixed, lung_only, unspecified = result["records"]
+        self.assertEqual(mixed["cell_line"], reported)
+        self.assertIsNone(mixed["depmap_id"])
+        self.assertEqual(mixed["cancer_match"], "direct")
+        self.assertEqual(mixed["cell_lines"], [
+            {"name": "A 375", "depmap_id": "ACH-000219",
+             "oncotree_code": "MEL"},
+            {"name": "A549", "depmap_id": "ACH-000681",
+             "oncotree_code": "LUAD"},
+            {"name": "SHARED", "depmap_id": None, "oncotree_code": None},
+            {"name": "UNKNOWN", "depmap_id": None, "oncotree_code": None},
+        ])
+        self.assertEqual(lung_only["cancer_match"], "indirect")
+        self.assertEqual(lung_only["cell_lines"], [mixed["cell_lines"][1]])
+        self.assertEqual(unspecified["cell_lines"], [])
+        self.assertEqual(
+            result["report"]["unmatched_cell_lines"], ["SHARED", "UNKNOWN"]
         )
 
     @patch("tools.pair_evidence.synlethdb.requests.Session")

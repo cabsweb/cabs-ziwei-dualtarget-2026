@@ -134,6 +134,19 @@ class MergeSynergyTests(unittest.TestCase):
         pairs, _ = merge_synergy("MEL", records, TARGETS)
         self.assertEqual(pairs[0]["evidence"], records)
 
+    def test_merge_retains_cell_line_details_from_later_record(self):
+        """Keep structured model context when an observation is merged."""
+        lines = [{
+            "name": "A-375", "depmap_id": "ACH-000219", "oncotree_code": "MEL",
+        }]
+        detailed = {**EVIDENCE, "cell_lines": lines}
+        pairs, _ = merge_synergy(
+            "MEL", [EVIDENCE, detailed, detailed], TARGETS
+        )
+        observation, = pairs[0]["evidence"]
+        self.assertEqual(observation["cell_lines"], lines)
+        self.assertNotIn("cell_lines", EVIDENCE)
+
     def test_shared_references_link_existing_observations(self):
         """Combine earlier records when a third record links their IDs."""
         second_reference = {**REFERENCE, "source_record_id": "Table S4:7"}

@@ -57,7 +57,10 @@ def _cancer_key(value: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", name.casefold()))
 
 
-def _evidence(edge, disease_ids, seed_gene, cancer_keys, model_names) -> dict:
+def _evidence(
+    edge, disease_ids, seed_gene, cancer_keys, model_names, models_by_id,
+    scoped_model_ids,
+) -> dict:
     """Convert a SynLethDB edge into a normalized evidence record.
 
     Parameters
@@ -71,24 +74,56 @@ def _evidence(edge, disease_ids, seed_gene, cancer_keys, model_names) -> dict:
     cancer_keys : set of str
         Normalized names and codes in the cancer scope.
     model_names : dict of str to set of str
-        Scoped DepMap IDs by normalized cell-line name.
+        Output of index_cell_line_names() for the supplied DepMap models.
+    models_by_id : dict of str to dict
+        Models from find_cell_models() indexed by DepMap ID.
+    scoped_model_ids : set of str
+        DepMap IDs in the selected OncoTree scope.
 
     Returns
     -------
     dict
-        Evidence with database confidence and seed provenance.
+        Evidence with database confidence, cell lines, and seed provenance.
+
+    Examples
+    --------
+    Abbreviated result for an edge reported in two cell lines::
+
+        {
+            "gene_a": "GENE_ID1",
+            "gene_b": "GENE_ID2",
+            "cell_line": "CELL_LINE1;CELL_LINE2",
+            "depmap_id": None,
+            "cell_lines": [
+                {"name": "CELL_LINE1", "depmap_id": "ACH-000001",
+                 "oncotree_code": "MEL"},
+                {"name": "CELL_LINE2", "depmap_id": None,
+                 "oncotree_code": None},
+            ],
+        }
     """
     cancers = (edge.get("cancers") or "").strip()
-    cell_lines = (edge.get("cell_lines") or "").strip()
-    labels = [
-        label.strip() for label in cell_lines.split(";") if label.strip()
-    ]
-    matched_ids = set()
+    reported_lines = (edge.get("cell_lines") or "").strip()
+    labels = dict.fromkeys(
+        label.strip() for label in reported_lines.split(";") if label.strip()
+    )
+    cell_lines = []
+    # Keep every reported label. Assign a DepMap ID only on a unique match.
     for label in labels:
         ids = model_names.get(normalize_cell_line(label), set())
-        if len(ids) == 1:
-            matched_ids.update(ids)
-    matches_context = bool(matched_ids) or any(
+        model_id = next(iter(ids)) if len(ids) == 1 else None
+        model = models_by_id.get(model_id, {})
+        cell_lines.append({
+            "name": label,
+            "depmap_id": model_id,
+            "oncotree_code": model.get("oncotree_code"),
+        })
+
+    # A mapped model from another cancer still provides context for
+    # specificity, but it cannot establish direct evidence in this scope.
+    matches_context = any(
+        line["depmap_id"] in scoped_model_ids for line in cell_lines
+    ) or any(
         _cancer_key(name) in cancer_keys for name in cancers.split(";")
     )
     source = edge.get("rel_source") or ""
@@ -113,11 +148,11 @@ def _evidence(edge, disease_ids, seed_gene, cancer_keys, model_names) -> dict:
         "evidence_type": evidence_type,
         "cancer_match": "direct" if direct else "indirect",
         "reported_cancer": cancers or None,
-        "cell_line": cell_lines or None,
+        "cell_line": reported_lines or None,
         "depmap_id": (
-            next(iter(matched_ids))
-            if len(labels) == 1 and len(matched_ids) == 1 else None
+            cell_lines[0]["depmap_id"] if len(cell_lines) == 1 else None
         ),
+        "cell_lines": cell_lines,
         "synergy_score": None,
         "score_method": None,
         "confidence_score": confidence,
@@ -147,7 +182,9 @@ def search_synlethdb(
     cancer : dict
         The Cancer record returned by resolve_cancer().
     cell_models : list of dict
-        The DepMap cell models returned by find_cell_models().
+        DepMap records in the format returned by find_cell_models().
+        Additional models may be supplied to map cell lines from other
+        cancers. The Cancer record defines which models are in scope.
     seed_lookup : callable, optional
         Configured cancer-to-gene lookup returning (symbol, disease ID)
         pairs. The default is seed.find_seed_genes(), which queries Open
@@ -168,6 +205,10 @@ def search_synlethdb(
                 "gene_a": "GENE_ID1", "gene_b": "GENE_ID2",
                 "cancer_match": "indirect", "confidence_score": 0.87,
                 "synergy_score": None,
+                "cell_lines": [{
+                    "name": "CELL_LINE1", "depmap_id": "ACH-000001",
+                    "oncotree_code": "OTHER_CANCER_CODE",
+                }],
                 "references": [{
                     "source_database": "SynLethDB",
                     "seed_gene": "GENE_ID1",
@@ -194,6 +235,12 @@ def search_synlethdb(
         ) if value
     }
     model_names = index_cell_line_names(cell_models)
+    models_by_id = {model["depmap_id"]: model for model in cell_models}
+    cancer_codes = {cancer["cancer_id"], *cancer.get("descendant_codes", [])}
+    scoped_model_ids = {
+        model_id for model_id, model in models_by_id.items()
+        if model.get("oncotree_code", cancer["cancer_id"]) in cancer_codes
+    }
     errors = []
     with requests.Session() as session:
         try:
@@ -222,7 +269,8 @@ def search_synlethdb(
                 for edge in edges:
                     if edge["relation"] in {"SL", "Computed_SL"}:
                         records.append(_evidence(
-                            edge, disease_ids, gene, cancer_keys, model_names
+                            edge, disease_ids, gene, cancer_keys, model_names,
+                            models_by_id, scoped_model_ids,
                         ))
             except (
                 requests.RequestException, ValueError, KeyError, TypeError,
@@ -230,6 +278,10 @@ def search_synlethdb(
                 errors.append(f"{gene}: {exc}")
 
     report["record_count"] = len(records)
+    report["unmatched_cell_lines"] = sorted({
+        line["name"] for record in records for line in record["cell_lines"]
+        if line["depmap_id"] is None
+    })
     if errors:
         report.update(status="error", message=" | ".join(errors))
     elif records:

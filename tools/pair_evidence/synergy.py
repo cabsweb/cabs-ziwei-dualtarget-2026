@@ -152,7 +152,7 @@ def _evidence_ids(record: dict) -> set[tuple]:
 
 
 def _add_observation(evidence: list[dict], record: dict) -> None:
-    """Append an observation or combine its provenance with a duplicate.
+    """Append an observation or combine context and provenance on duplicates.
 
     Parameters
     ----------
@@ -190,24 +190,32 @@ def _add_observation(evidence: list[dict], record: dict) -> None:
             matching.append(index)
             experiment_id = experiment_id or previous_id
 
-    references = []
+    duplicate_records = []
     if matching:
         first, *duplicates = matching
         existing = evidence[first]
-        for index in duplicates:
-            references.extend(evidence[index]["references"])
+        duplicate_records = [evidence[index] for index in duplicates]
         for index in reversed(duplicates):
             del evidence[index]
     else:
         existing = {**record, "references": []}
+        existing.pop("cell_lines", None)
         evidence.append(existing)
 
     if experiment_id:
         existing["experiment_id"] = experiment_id
-    references.extend(record.get("references", []))
-    for reference in references:
-        if reference not in existing["references"]:
-            existing["references"].append(dict(reference))
+
+    # Preserve per-line mappings even when the first observation used the
+    # legacy cell_line and depmap_id fields alone.
+    for duplicate in (*duplicate_records, record):
+        if "cell_lines" in duplicate:
+            lines = existing.setdefault("cell_lines", [])
+            for line in duplicate["cell_lines"]:
+                if line not in lines:
+                    lines.append(dict(line))
+        for reference in duplicate.get("references", []):
+            if reference not in existing["references"]:
+                existing["references"].append(dict(reference))
 
 
 def merge_synergy(
