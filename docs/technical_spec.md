@@ -84,8 +84,8 @@ The planned `search_target_pairs(cancer_query)` orchestration function will asse
 | classify_candidates           | Pair evidence                               | Categories A–G (see workflow.md)                                                |
 | rank_pairs                    | Eligible candidates and evidence            | Ranked research opportunities                                                   |
 | run_screen                    | Cancer query                                | Final report with source references                                             |
-| preprocess_expression         | Xena expression and phenotype datasets      | Gene-level tumour and normal tissue expression statistics                       |
-| preprocess_dependency         | DepMap gene effect and model metadata       | Cancer-specific dependency statistics                                           |
+| [preprocess_expression](preprocess.md) | Xena TPM and DESeq2 matrices, cancer cohort mapping, annotated gene crosswalk | Normal tissue expression and cancer specificity Parquet tables |
+| preprocess_dependency         | DepMap gene effect, RNA and model metadata, cancer cohort mapping, annotated gene crosswalk | Cancer dependency Parquet table and model-level expression and gene-effect matrices |
 | assess_specificity            | Resolved target, cancer                     | Cancer specificity metrics and classification                                   |
 | assess_dependency             | Resolved target, cancer                     | Cancer dependency metrics and classification                                    |
 | assess_protein_expression     | Resolved target, cancer                     | HPA protein expression evidence                                                 |
@@ -213,6 +213,8 @@ dualtarget/
   README.md               # Planned
   requirements.txt
   data/
+    cancer_cohort_rules.tsv # Reviewed source labels used to build the cohort mapping
+    *.parquet               # Locally generated preprocessing tables
     raw/
       CRISPR_scan.xlsx
       Model.csv
@@ -224,10 +226,12 @@ dualtarget/
     technical_spec.md
     workflow.md
     RIPTAC_like_pairs.md
+    preprocess.md
   tools/
     identifiers.py        # Scanner-facing target resolution
     idmap.py              # Shared protein and disease resolver
-    data_preprocess.py
+    data_processors.py    # Preprocessing stages and CLI
+    data_preprocess.py    # Existing inventory entry point
     adapters/
       safety.py           # Existing scanner-facing safety import
     pipeline.py           # Planned

@@ -14,63 +14,11 @@ The database should enable:
 
 Cancer specificity, cancer dependency and target safety are evaluated independently.
 
-### 2. Essential datasets (in data/raw)
+### 2. Source datasets
 
-#### 2.1. UCSC Xena — Cancer specificity
+UCSC Xena supplies tumor and normal RNA expression and sample phenotypes. DepMap supplies cancer model metadata, CRISPR gene effects, and model RNA expression. The Human Protein Atlas supplies protein staining, quantitative CPTAC evidence, and subcellular localization. HGNC and GENCODE supply gene identifiers and biotypes, and OncoTree defines the cancer scope.
 
-Source: TCGA TARGET GTEx cohort, UCSC Toil RNA-seq Recompute Hub.
-
-| Dataset | Filename | Application |
-|---|---|---|
-| RSEM TPM | `TcgaTargetGtex_rsem_gene_tpm.gz` | Tumor RNA abundance and expression coverage |
-| DESeq2-standardized expected counts | `TCGA-GTEx-TARGET-gene-exp-counts.deseq2-normalized.log2.gz` | Tumor–normal expression fold changes |
-| Phenotype metadata | `TcgaTargetGTEX_phenotype.txt.gz` | Sample classification and tissue mapping |
-| Gene annotation | GENCODE v23 annotation / probeMap | Gene identifier mapping and protein-coding gene selection |
-
-References:
-
-- [UCSC Xena Toil Hub](https://xenabrowser.net/datapages/?host=https%3A%2F%2Ftoil.xenahubs.net)
-- [Tumor–normal comparison documentation](https://ucsc-xena.gitbook.io/project/how-do-i/tumor-vs-normal)
-
-#### 2.2. Human Protein Atlas — Protein expression and localization
-
-| Dataset | Filename | Application |
-|---|---|---|
-| Normal tissue protein expression | `normal_ihc_data.tsv.zip` | Normal tissue and cell-type protein expression |
-| Cancer protein expression | `cancer_data.tsv.zip` | Tumor protein expression validation |
-| Subcellular localization | `subcellular_location.tsv.zip` | Spatial compatibility screening |
-
-Additional recommended datasets, not mandatory for MVP:
-
-- `cancer_cptac.tsv.zip`: quantitative tumor–normal protein fold changes.
-- `proteinatlas.tsv.zip`: supplementary gene and protein annotations.
-
-Use local datasets for large-scale screening and the HPA API for detailed information about shortlisted candidates.
-
-References:
-
-- [HPA downloads](https://www.proteinatlas.org/about/download)
-- [HPA programmatic access](https://www.proteinatlas.org/about/help/dataaccess)
-
-#### 2.3. DepMap — Cancer dependency and co-expression
-
-| Dataset                | Filename                                             | Application                                      |
-| ---------------------- | ---------------------------------------------------- | ------------------------------------------------ |
-| CRISPR gene effect     | `CRISPRGeneEffect.csv`                               | Cancer dependency strength and coverage          |
-| Model metadata         | `Model.csv`                                          | Cancer cell model classification                 |
-| RNA expression         | `OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv` | Cancer model expression and co-expression        |
-
-
-The RNA expression filename may differ between DepMap releases.
-
-Additional recommended datasets:
-
-- `CRISPRGeneDependency.csv`
-- `CRISPRInferredCommonEssentials.csv`
-
-Use consistent versions of expression, dependency and model metadata.
-
-Reference: [DepMap data portal](https://depmap.org/portal/data_page/).
+The [preprocessing walkthrough](preprocess.md) lists the required downloads, reference checksums, and commands.
 
 ### 3. Data preprocessing
 
@@ -177,30 +125,8 @@ Manually review mappings where no appropriate normal tissue or cancer subtype co
 
 #### 3.3. Memory-efficient processing
 
-The MVP should run on a computer with 16 GB RAM and a conventional CPU.
+The processor streams each compressed Xena matrix separately in batches of 500 genes. It matches each matrix to phenotype by sample ID, computes gene-level statistics on the appropriate linear scale, and joins the summaries before writing Parquet. The pipeline targets a computer with 16 GB RAM. Follow the [walkthrough](preprocess.md) to validate a LUAD pilot and build the full tables.
 
-Processing requirements:
-
-- Read compressed expression matrices directly.
-- Process approximately 500–1,000 genes per chunk.
-- Process TPM and DESeq2-standardized datasets separately.
-- Match samples using sample identifiers, not column positions.
-- Calculate gene-level statistics before merging datasets.
-- Save processed tables in Parquet format.
-- Use DuckDB or Pandas to query processed data.
-- Avoid loading complete Xena expression matrices simultaneously.
-
-Verify the transformation and pseudocount used by each source before converting expression values to their linear scale.
-
-For Xena TPM:
-
-TPM = 2^x - 0.001
-
-For DepMap Log2(TPM+1):
-
-TPM = 2^x - 1
-
-The DESeq2-standardized dataset transformation must be verified from its metadata before calculating fold changes.
 ### 4. Cancer specificity evaluation
 
 #### 4.1. Sample grouping
