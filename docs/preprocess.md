@@ -101,20 +101,30 @@ The optional `protein` stage writes the protein evidence table from the raw HPA 
 
 ## 4. Check the outputs
 
-Use these dimensions to sanity-check a full run with the reference inputs and default settings. The model tables use wide matrices with an Ensembl ID per gene column, plus model ID, cancer code, and source release fields.
+Use these dimensions to check a full run with the reference inputs and default settings. Each example shows selected columns in JSON notation. The KPNA2 specificity example uses rounded values from the reference run. The other examples are mock data.
 
-| Parquet table | Reference dimensions |
-|---|---:|
-| `normal_tissue_expression` | 1,008,729 rows |
-| `cancer_specificity` | 435,138 rows across 22 TCGA cohorts |
-| `cancer_model_expression` | 2,130 models × 18,802 gene columns |
-| `cancer_model_gene_effect` | 1,361 models × 18,276 gene columns |
-| `cancer_dependency` | 365,520 rows |
-| `protein_expression_evidence` | 1,568,170 rows |
-| `cancer_gene_features` | 435,138 rows |
+| Parquet table | Reference dimensions | Row and use | Example fields |
+|---|---:|---|---|
+| `normal_tissue_expression` | 1,008,729 rows | One gene per GTEx tissue. Compare median TPM, 90th-percentile TPM, and sample counts across normal tissues. | `{"ensembl_id": "ENSG00000182481", "tissue_name": "Lung", "median_tpm": 5.2, "p90_tpm": 9.8, "sample_count": 288}` |
+| `cancer_specificity` | 435,138 rows across 22 TCGA cohorts | One gene per cancer. Review tumor abundance and coverage, normal reference values, fold changes, and the RNA specificity decision. | `{"cancer_type": "LUAD", "gene_symbol": "KPNA2", "healthy_fold_change": 8.784, "systemic_fold_change": 1.027, "max_count_normal_tissue_name": "Testis", "is_specific": false}` |
+| `cancer_model_expression` | 2,130 models × 18,802 gene columns | One DepMap model per row and one Ensembl ID per gene column. Use TPM to check which models express both candidate genes. | `{"model_id": "ACH-000001", "cancer_type": "LUAD", "source_release": null, "ENSG00000182481": 24.3}` |
+| `cancer_model_gene_effect` | 1,361 models × 18,276 gene columns | One DepMap model per row and one Ensembl ID per gene column. Join by model ID to check effector dependency in models that express both candidates. | `{"model_id": "ACH-000001", "cancer_type": "LUAD", "source_release": null, "ENSG00000182481": -0.72}` |
+| `cancer_dependency` | 365,520 rows | One gene per cancer. Review median CRISPR gene effect, the fraction of measured models classified as dependent, and the number of measured models. | `{"ensembl_id": "ENSG00000182481", "cancer_type": "LUAD", "median_gene_effect": -0.71, "dependency_coverage": 0.75, "measured_model_count": 24, "is_dependent": true}` |
+| `protein_expression_evidence` | 1,568,170 rows | One HPA evidence record. The measurement type indicates tumor staining, normal tissue or cell-type staining, CPTAC, or localization. | `{"ensembl_id": "ENSG00000182481", "measurement_type": "cancer_ihc", "tissue_or_cancer_type": "lung cancer", "staining_high_count": 6, "sample_count": 12}` |
+| `cancer_gene_features` | 435,138 rows | One gene per cancer. Review RNA specificity, dependency, and selected HPA evidence together. | `{"ensembl_id": "ENSG00000182481", "cancer_type": "LUAD", "is_specific": false, "is_dependent": true, "hpa_cancer_ihc_detected_count": 9}` |
 
-Check `xena_preprocessing_audit.json` for cohort sample availability and specificity settings, `depmap_preprocessing_audit.json` for model coverage and dependency settings, and `hpa_preprocessing_audit.json` for evidence counts. A missing release value means the local input's release was unverified.
+For KPNA2 in LUAD, the specificity table stores median DESeq2-normalized counts of about 6,116 in tumors, 695 in matched healthy lung, and 5,956 in testis, the highest-expressing normal tissue for this comparison. Adding the run's pseudocount of 1 to the numerator and denominator gives the two ratios in the example. The table stores tumor TPM and coverage in separate columns.
+
+The cohort mapping records which Xena samples and DepMap models belong to each cancer. The gene crosswalk records how source identifiers were linked. To trace a result, check `xena_preprocessing_audit.json` for sample availability and specificity settings, `depmap_preprocessing_audit.json` for model coverage and dependency settings, and `hpa_preprocessing_audit.json` for evidence counts. A null source release denotes an unverified release.
 
 Xena TPM is decoded with `2**x - 0.001`. Xena DESeq2-standardized counts and DepMap RNA TPM are both decoded with `2**x - 1` on their respective measurement scales. Xena fold changes use median normalized counts and a default analytical pseudocount of 1 count. These formulas describe the source units and run settings. [UCSC Xena Toil hub](https://xenabrowser.net/datapages/?host=https%3A%2F%2Ftoil.xenahubs.net)
+
+The specificity table stores `systemic_fc_excl_brain` along with the highest
+retained normal tissue, its normalized-count median, and the number of retained
+tissues with data. The Xena audit records the exact excluded labels and the
+`systemic_fold_excl_brain` threshold. Runtime threshold changes use the stored
+ratio. Changing which tissues are excluded, such as by passing
+`--exclude-spinal-cord`, requires rerunning expression preprocessing. Rerun
+the features stage to carry the updated data into `cancer_gene_features.parquet`.
 
 See the [screening design](RIPTAC_like_pairs.md) for field definitions and interpretation of the evidence.

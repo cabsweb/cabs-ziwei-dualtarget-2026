@@ -18,6 +18,13 @@ import pandas as pd
 
 from tools.cancer_resolution.cancer import resolve_cancer
 from tools.cancer_resolution.depmap import find_cell_models
+from tools.specificity.xena import (
+    BRAIN_TISSUES,
+    SPINAL_CORD,
+    SYSTEMIC_FOLD_EXCL_BRAIN,
+    classify_bbb_candidates,
+    classify_specificity,
+)
 
 
 TPM = "TcgaTargetGtex_rsem_gene_tpm.gz"
@@ -47,7 +54,8 @@ def write_parquet(frame, destination):
                             delete=False) as stream:
         staging = Path(stream.name)
     try:
-        frame.to_parquet(staging, index=False, engine="pyarrow", compression="zstd")
+        frame.to_parquet(staging, index=False,
+                         engine="pyarrow", compression="zstd")
         staging.replace(destination)
     finally:
         staging.unlink(missing_ok=True)
@@ -104,13 +112,15 @@ def inventory_inputs(raw_dir):
                 stream = stack.enter_context(gzip.open(path, "rb"))
             else:
                 stream = stack.enter_context(path.open("rb"))
-            lines = stack.enter_context(TextIOWrapper(stream, encoding="utf-8-sig"))
+            lines = stack.enter_context(
+                TextIOWrapper(stream, encoding="utf-8-sig"))
             separator = "," if path.suffix == ".csv" else "\t"
             reader = csv.reader(lines, delimiter=separator)
             header = next(reader)
             row = next(reader)
             if len(header) != len(row):
-                raise ValueError(f"Header and first record widths differ in {filename}")
+                raise ValueError(
+                    f"Header and first record widths differ in {filename}")
 
         # Keep compact examples for repeated gene and sample columns.
         preview = leading + 3 if leading else len(header)
@@ -187,7 +197,8 @@ def collect_identifiers(raw_dir):
                     source_id = row["Gene"]
                     match = ENSEMBL.fullmatch(source_id)
                     if match:
-                        ensembl[match[1]][filename].add((source_id, row["Gene name"]))
+                        ensembl[match[1]][filename].add(
+                            (source_id, row["Gene name"]))
                     else:
                         unparsed[filename].add(source_id)
 
@@ -245,9 +256,11 @@ def build_crosswalk(ensembl, depmap, unparsed):
     for gene_id, sources in sorted(ensembl.items()):
         symbols = symbols_by_gene[gene_id]
         symbol = next(iter(symbols)) if len(symbols) == 1 else None
-        candidates = {entrez for name in symbols for entrez in entrez_by_symbol[name]}
+        candidates = {
+            entrez for name in symbols for entrez in entrez_by_symbol[name]}
         entrez = next(iter(candidates)) if len(candidates) == 1 else None
-        collision = any(len(sources.get(source, ())) > 1 for source in XENA_FILES)
+        collision = any(len(sources.get(source, ()))
+                        > 1 for source in XENA_FILES)
         # A shared key is provisional gene evidence. It does not prove biotype.
         if (collision or len(symbols) > 1 or len(candidates) > 1
                 or (symbol and len(hpa_symbols[symbol]) > 1)
@@ -393,7 +406,8 @@ def enrich_crosswalk(draft_path, annotation_path, audit_path, output_path):
                     elif entrez in depmap_sources:
                         record["entrez_id"] = entrez
                         record["depmap_mapping_hgnc"] = "exact_entrez_match"
-                        record["source_identifiers"].update(depmap_sources[entrez])
+                        record["source_identifiers"].update(
+                            depmap_sources[entrez])
                         if not old_entrez:
                             counts["new_depmap_links"] += 1
                     else:
@@ -446,11 +460,13 @@ def annotate_crosswalk(gtf_path, crosswalk_path, output_path):
                 continue
             attrs = dict(re.findall(r'(\w+) "([^"]*)";', fields[8]))
             versioned_id = attrs["gene_id"]
-            by_version[versioned_id].add((attrs["gene_name"], attrs["gene_type"]))
+            by_version[versioned_id].add(
+                (attrs["gene_name"], attrs["gene_type"]))
             loci_by_version[versioned_id].add(
                 (fields[0], int(fields[3]), int(fields[4]), fields[6])
             )
-            versions_by_stable_id[versioned_id.split(".", 1)[0]].add(versioned_id)
+            versions_by_stable_id[versioned_id.split(
+                ".", 1)[0]].add(versioned_id)
 
     counts = Counter()
     with crosswalk_path.open(encoding="utf-8") as source:
@@ -615,12 +631,14 @@ def read_source_groups(raw):
         for row in csv.DictReader(stream, delimiter="\t"):
             if row["_study"] not in {"TCGA", "GTEX"}:
                 continue
-            key = (row["_study"], row["_sample_type"], row["primary disease or tissue"])
+            key = (row["_study"], row["_sample_type"],
+                   row["primary disease or tissue"])
             sample_id = row["sample"]
             for value in (*key, sample_id):
                 value.encode("utf-8")
             if sample_id in sample_groups and sample_groups[sample_id] != key:
-                raise ValueError(f"Conflicting Xena phenotype rows for {sample_id}")
+                raise ValueError(
+                    f"Conflicting Xena phenotype rows for {sample_id}")
             sample_groups[sample_id] = key
             groups[key].add(sample_id)
 
@@ -655,7 +673,8 @@ def build_mapping(catalog, raw, rule_file):
              "tcga_diseases_pending_review": ["Brain Lower Grade Glioma"]}
     """
     groups, hpa_categories = read_source_groups(raw)
-    primary_types = {"Primary Tumor", "Primary Blood Derived Cancer - Peripheral Blood"}
+    primary_types = {"Primary Tumor",
+                     "Primary Blood Derived Cancer - Peripheral Blood"}
     primary = defaultdict(set)
     adjacent = defaultdict(set)
     gtex = {}
@@ -674,21 +693,25 @@ def build_mapping(catalog, raw, rule_file):
         for row in csv.DictReader(stream, delimiter="\t"):
             code = row["oncotree_code"]
             tcga = row["tcga_disease"]
-            tissues = row["gtex_tissues"].split("|") if row["gtex_tissues"] else []
+            tissues = row["gtex_tissues"].split(
+                "|") if row["gtex_tissues"] else []
             category = row["hpa_category"]
             if (code in rules or tcga in assigned_labels or tcga not in primary
                     or any(label not in gtex for label in tissues)
                     or (category and category not in hpa_categories)):
-                raise ValueError(f"Invalid or duplicate cohort rule for {code}")
+                raise ValueError(
+                    f"Invalid or duplicate cohort rule for {code}")
             rules[code] = {**row, "gtex_tissues": tissues}
             assigned_labels.add(tcga)
 
     catalog_codes = {row["code"] for row in catalog["tumor_types"]}
     if missing := rules.keys() - catalog_codes:
-        raise ValueError(f"Cohort rules contain unknown OncoTree codes: {sorted(missing)}")
+        raise ValueError(
+            f"Cohort rules contain unknown OncoTree codes: {sorted(missing)}")
 
     # Add curated TCGA names as aliases only when they resolve unambiguously.
-    catalog = {**catalog, "tumor_types": [dict(row) for row in catalog["tumor_types"]]}
+    catalog = {**catalog,
+               "tumor_types": [dict(row) for row in catalog["tumor_types"]]}
     for row in catalog["tumor_types"]:
         if row["code"] in rules:
             alias = rules[row["code"]]["tcga_disease"]
@@ -703,7 +726,8 @@ def build_mapping(catalog, raw, rule_file):
     for code in sorted(catalog_codes):
         resolution = resolve_cancer(code, catalog)
         if resolution["status"] != "resolved":
-            raise ValueError(f"OncoTree resolution failed for {code}: {resolution}")
+            raise ValueError(
+                f"OncoTree resolution failed for {code}: {resolution}")
         cancer = resolution["cancer"]
         models, source = find_cell_models(cancer, raw / "Model.csv")
         if source["status"] == "error":
@@ -803,10 +827,12 @@ def matrix_statistics(path, cohort_map, genes, codes, coverage_tpm, limit):
         if len(positions) != len(header):
             raise ValueError(f"Duplicate sample IDs in {path.name}")
         indices = {
-            key: np.array([positions[s] for s in samples if s in positions], dtype=int)
+            key: np.array([positions[s]
+                          for s in samples if s in positions], dtype=int)
             for key, samples in groups.items()
         }
-        sample_counts = {":".join(key): len(columns) for key, columns in indices.items()}
+        sample_counts = {":".join(key): len(columns)
+                         for key, columns in indices.items()}
         matched = set()
         batch_ids = []
         batch_values = []
@@ -825,9 +851,11 @@ def matrix_statistics(path, cohort_map, genes, codes, coverage_tpm, limit):
             if len(numbers) != len(header):
                 tokens = values.rstrip("\r\n").split("\t")
                 if len(tokens) != len(header):
-                    raise ValueError(f"Incorrect row width for {gene} in {path.name}")
+                    raise ValueError(
+                        f"Incorrect row width for {gene} in {path.name}")
                 numbers = np.array([
-                    float(token) if token not in {"NA", "N/A", "", "null"} else np.nan
+                    float(token) if token not in {
+                        "NA", "N/A", "", "null"} else np.nan
                     for token in tokens
                 ])
             numbers[~np.isfinite(numbers)] = np.nan
@@ -841,13 +869,13 @@ def matrix_statistics(path, cohort_map, genes, codes, coverage_tpm, limit):
             final_pilot_batch = limit is not None and len(matched) == limit
             if len(batch_ids) == BATCH_SIZE or final_pilot_batch:
                 yield batch_ids, summarize_batch(batch_values, indices, is_tpm,
-                                                  coverage_tpm), sample_counts
+                                                 coverage_tpm), sample_counts
                 batch_ids, batch_values = [], []
                 if final_pilot_batch:
                     break
         if batch_ids:
             yield batch_ids, summarize_batch(batch_values, indices, is_tpm,
-                                              coverage_tpm), sample_counts
+                                             coverage_tpm), sample_counts
 
 
 def summarize_batch(rows, indices, is_tpm, coverage_tpm):
@@ -915,10 +943,15 @@ def summarize_matrix(path, cohort_map, genes, codes, options):
     tpm = path.name == TPM
     sample_counts = {}
     tissues = sorted(cohort_map["gtex_normal_sample_ids_by_tissue"])
+    excluded = BRAIN_TISSUES
+    if getattr(options, "exclude_spinal_cord", False):
+        excluded = excluded | {SPINAL_CORD}
+    retained = np.array([tissue not in excluded for tissue in tissues])
     for ids, stats, sample_counts in matrix_statistics(
         path, cohort_map, genes, codes, options.coverage_tpm, options.limit
     ):
-        normal = np.stack([stats["normal", tissue] for tissue in tissues], axis=1)
+        normal = np.stack([stats["normal", tissue]
+                          for tissue in tissues], axis=1)
         finite = np.isfinite(normal[:, :, 0])
         maxima = np.where(finite, normal[:, :, 0], -np.inf)
         maximum_index = maxima.argmax(axis=1)
@@ -926,6 +959,16 @@ def summarize_matrix(path, cohort_map, genes, codes, options):
         maximum[~np.isfinite(maximum)] = np.nan
         maximum_name = np.where(np.isfinite(maximum), np.array(tissues)[maximum_index],
                                 None)
+        if not tpm:
+            # Use DESeq2 tissue medians, retaining spinal cord by default.
+            retained_tissues = np.array(tissues)[retained]
+            retained_maxima = maxima[:, retained]
+            alt_index = retained_maxima.argmax(axis=1)
+            alt_max = retained_maxima[np.arange(len(ids)), alt_index]
+            alt_max[~np.isfinite(alt_max)] = np.nan
+            alt_tissue = np.where(np.isfinite(alt_max),
+                                  retained_tissues[alt_index], None)
+            alt_tissue_count = finite[:, retained].sum(axis=1)
         if tpm:
             normal_frames.append(pd.DataFrame({
                 "ensembl_id": np.repeat(ids, len(tissues)),
@@ -954,7 +997,8 @@ def summarize_matrix(path, cohort_map, genes, codes, options):
             count_suffix = "" if tpm else "_deseq2"
             for role, group in (("tumor", tumor), ("adjacent_normal", adjacent),
                                 ("healthy_normal", healthy)):
-                frame[f"{role}_sample_count{count_suffix}"] = group[:, 2].astype(int)
+                frame[f"{role}_sample_count{count_suffix}"] = group[:,
+                                                                    2].astype(int)
             if tpm:
                 frame["tumor_coverage"] = tumor[:, 1]
             else:
@@ -966,6 +1010,12 @@ def summarize_matrix(path, cohort_map, genes, codes, options):
                         denominator + epsilon
                     )
                 frame["deseq2_normal_tissues_with_data"] = finite.sum(axis=1)
+                frame["max_normal_tissue_normalized_count_excl_brain"] = alt_max
+                frame["max_count_normal_tissue_name_excl_brain"] = alt_tissue
+                frame["deseq2_excl_brain_tissues_with_data"] = alt_tissue_count
+                frame["systemic_fc_excl_brain"] = (
+                    (tumor[:, 0] + epsilon) / (alt_max + epsilon)
+                )
             cancer_frames.append(frame)
     normal_table = pd.concat(normal_frames, ignore_index=True) if tpm else None
     return normal_table, pd.concat(cancer_frames, ignore_index=True), sample_counts
@@ -990,7 +1040,8 @@ def preprocess_expression(raw, directory, options):
 
             {"normal_tissue_expression_rows": 51, "cancer_specificity_rows": 1}
     """
-    cohort_map = json.loads((directory / "cancer_cohort_mapping.json").read_text())
+    cohort_map = json.loads(
+        (directory / "cancer_cohort_mapping.json").read_text())
     codes = options.cohort or [
         code for code, row in cohort_map["cancers"].items() if row["tcga_disease"]
     ]
@@ -1024,22 +1075,21 @@ def preprocess_expression(raw, directory, options):
     features = tpm.merge(counts, on=["ensembl_id", "cancer_type"], how="outer",
                          validate="one_to_one")
     features["gene_symbol"] = features["ensembl_id"].map(symbols)
-    sufficient = (
-        (features["tumor_sample_count"] >= options.min_samples)
-        & (features["tumor_sample_count_deseq2"] >= options.min_samples)
-        & (features["healthy_normal_sample_count_deseq2"] >= options.min_samples)
-        & (features["deseq2_normal_tissues_with_data"]
-           == len(cohort_map["gtex_normal_sample_ids_by_tissue"]))
+    classified = classify_specificity(
+        features, vars(options), len(
+            cohort_map["gtex_normal_sample_ids_by_tissue"])
     )
-    passes = (
-        (features["tumor_median_tpm"] >= options.median_tpm)
-        & (features["tumor_coverage"] >= options.min_coverage)
-        & (features["healthy_fold_change"] >= options.healthy_fold)
-        & (features["systemic_fold_change"] >= options.systemic_fold)
+    features[["is_specific", "specificity_tier"]] = classified[
+        ["is_specific", "specificity_tier"]
+    ]
+    excluded = BRAIN_TISSUES
+    if getattr(options, "exclude_spinal_cord", False):
+        excluded = excluded | {SPINAL_CORD}
+    excluded_tissues = sorted(
+        excluded.intersection(cohort_map["gtex_normal_sample_ids_by_tissue"])
     )
-    features["is_specific"] = passes.astype("boolean").where(sufficient)
-    features["specificity_tier"] = np.select(
-        [sufficient & passes, sufficient], ["specific", "not_specific"], "unknown"
+    features["is_bbb_dependent_candidate"] = classify_bbb_candidates(
+        features, vars(options), cohort_map, excluded_tissues
     )
     for column in features.filter(regex="sample_count|tissues_with_data").columns:
         features[column] = features[column].astype("Int64")
@@ -1052,13 +1102,22 @@ def preprocess_expression(raw, directory, options):
         "normal_tissue_expression_rows": len(normal),
         "cancer_specificity_rows": len(features),
         "specificity_tiers": features["specificity_tier"].value_counts().to_dict(),
+        "bbb_dependent_candidate_rows": int(
+            features["is_bbb_dependent_candidate"].sum()
+        ),
+        "brain_excluded_tissues": excluded_tissues,
         "cohorts": codes,
         "tpm_sample_counts": tpm_samples,
         "deseq2_sample_counts": deseq_samples,
-        "thresholds": {key: getattr(options, key) for key in (
-            "coverage_tpm", "median_tpm", "min_coverage", "healthy_fold",
-            "systemic_fold", "min_samples", "fold_pseudocount"
-        )},
+        "thresholds": {
+            **{key: getattr(options, key) for key in (
+                "coverage_tpm", "median_tpm", "min_coverage", "healthy_fold",
+                "systemic_fold", "min_samples", "fold_pseudocount",
+            )},
+            "systemic_fold_excl_brain": getattr(
+                options, "systemic_fold_excl_brain", SYSTEMIC_FOLD_EXCL_BRAIN
+            ),
+        },
         "xena_units": {
             "tpm": "log2(tpm+0.001); 2016-09-03",
             "deseq2": "log2(expected_count-deseq2+1); 2018-05-08",
@@ -1094,9 +1153,11 @@ def read_model_matrix(raw_path, models, crosswalk):
         columns = next(csv.reader(stream))
     gene_columns = [name for name in columns if name in crosswalk]
     if not gene_columns or len(set(gene_columns)) != len(gene_columns):
-        raise ValueError(f"Missing or duplicate mapped gene headers in {raw_path.name}")
+        raise ValueError(
+            f"Missing or duplicate mapped gene headers in {raw_path.name}")
     id_column = "ModelID" if expression else "Unnamed: 0"
-    metadata = [id_column, "IsDefaultEntryForModel"] if expression else [id_column]
+    metadata = [id_column, "IsDefaultEntryForModel"] if expression else [
+        id_column]
     dtype = {column: "float32" for column in gene_columns}
     dtype.update({column: "string" for column in metadata})
 
@@ -1122,7 +1183,8 @@ def read_model_matrix(raw_path, models, crosswalk):
     if not matrix.index.is_unique or not matrix.columns.is_unique:
         raise ValueError(f"Duplicate model or Ensembl ID in {raw_path.name}")
     if expression and (not len(matrix) or default_flags - {"Yes", "No"}):
-        raise ValueError(f"Unrecognized expression default flags: {sorted(default_flags)}")
+        raise ValueError(
+            f"Unrecognized expression default flags: {sorted(default_flags)}")
     # Change only RNA units. CRISPR effects retain their original scale.
     if expression:
         matrix = (np.exp2(matrix) - 1).clip(lower=0)
@@ -1172,7 +1234,8 @@ def summarize_dependency(matrix, codes, threshold, min_models, min_coverage):
                   where=n_measured > 0)
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", "All-NaN slice encountered")
-            median = np.nanmedian(focal, axis=0) if len(focal) else coverage.copy()
+            median = np.nanmedian(focal, axis=0) if len(
+                focal) else coverage.copy()
             other_median = (np.nanmedian(other, axis=0) if len(other)
                             else np.full_like(coverage, np.nan))
         frame = pd.DataFrame({
@@ -1222,7 +1285,8 @@ def preprocess_dependency(raw, directory, threshold=-0.5, min_models=3,
     models = pd.read_csv(raw / "Model.csv", dtype="string", usecols=[
         "ModelID", "OncotreeCode"
     ]).set_index("ModelID", verify_integrity=True)
-    cohort_map = json.loads((directory / "cancer_cohort_mapping.json").read_text())
+    cohort_map = json.loads(
+        (directory / "cancer_cohort_mapping.json").read_text())
     cohorts = {code: row["depmap_models"] for code, row in cohort_map["cancers"].items()
                if row["depmap_model_count"] and row["tcga_status"] == "explicit"}
     # Require exact Entrez mapping and clear v23 protein-coding annotation.
@@ -1242,12 +1306,15 @@ def preprocess_dependency(raw, directory, threshold=-0.5, min_models=3,
     diagnostics = {}
     for filename, table in ((RNA, "cancer_model_expression"),
                             (EFFECT, "cancer_model_gene_effect")):
-        matrix, report = read_model_matrix(raw / filename, models, headers[filename])
+        matrix, report = read_model_matrix(
+            raw / filename, models, headers[filename])
         diagnostics[table] = report
         # Store an equivalent wide matrix with local model-level OncoTree codes.
         output = matrix.reset_index()
-        output.insert(1, "cancer_type", output["model_id"].map(models["OncotreeCode"]))
-        output.insert(2, "source_release", pd.array([pd.NA] * len(output), dtype="string"))
+        output.insert(1, "cancer_type", output["model_id"].map(
+            models["OncotreeCode"]))
+        output.insert(2, "source_release", pd.array(
+            [pd.NA] * len(output), dtype="string"))
         write_parquet(output, directory / f"{table}.parquet")
         if filename == EFFECT:
             summary = summarize_dependency(matrix, cohorts, threshold, min_models,
@@ -1315,9 +1382,11 @@ def normalize_hpa(raw, approved_symbols):
                 "staining_not_detected_count",
             ]
             frame[count_columns] = frame[count_columns].apply(
-                lambda column: pd.to_numeric(column, errors="raise").astype("Int64")
+                lambda column: pd.to_numeric(
+                    column, errors="raise").astype("Int64")
             )
-            frame["sample_count"] = frame[count_columns].sum(axis=1, min_count=4)
+            frame["sample_count"] = frame[count_columns].sum(
+                axis=1, min_count=4)
         if measurement == "subcellular_localization":
             frame["tissue_or_cancer_type"] = "subcellular"
         frame["measurement_type"] = measurement
@@ -1329,11 +1398,13 @@ def normalize_hpa(raw, approved_symbols):
         evidence[column] = pd.to_numeric(evidence.get(column), errors="raise")
     evidence["sample_count"] = evidence["sample_count"].astype("Int64")
     valid = evidence["ensembl_id"].str.fullmatch(r"ENSG[0-9]+", na=False)
-    evidence["gene_identity"] = pd.array(["unresolved"] * len(evidence), dtype="string")
+    evidence["gene_identity"] = pd.array(
+        ["unresolved"] * len(evidence), dtype="string")
     evidence.loc[valid, "gene_identity"] = "source_ensembl_id"
     approved = evidence["ensembl_id"].map(approved_symbols)
     conflict = approved.notna() & evidence["source_gene_symbol"].ne(approved)
-    evidence.loc[conflict.fillna(False), "gene_identity"] = "symbol_discrepancy"
+    evidence.loc[conflict.fillna(
+        False), "gene_identity"] = "symbol_discrepancy"
     return evidence
 
 
@@ -1360,7 +1431,8 @@ def assemble_features(directory, evidence):
     features = specificity.merge(dependency, how="left",
                                  on=["ensembl_id", "cancer_type"],
                                  validate="one_to_one")
-    cohort_map = json.loads((directory / "cancer_cohort_mapping.json").read_text())
+    cohort_map = json.loads(
+        (directory / "cancer_cohort_mapping.json").read_text())
     categories = {code: row["hpa_category"] for code, row in cohort_map["cancers"].items()
                   if row["hpa_category"]}
     features["hpa_category"] = features["cancer_type"].map(categories)
@@ -1370,7 +1442,8 @@ def assemble_features(directory, evidence):
     ihc["hpa_cancer_ihc_detected_count"] = ihc[
         ["staining_high_count", "staining_medium_count", "staining_low_count"]
     ].sum(axis=1, min_count=3)
-    ihc = ihc[keys + ["sample_count", "hpa_cancer_ihc_detected_count", "gene_identity"]]
+    ihc = ihc[keys + ["sample_count",
+                      "hpa_cancer_ihc_detected_count", "gene_identity"]]
     ihc = ihc.rename(columns={
         "tissue_or_cancer_type": "hpa_category",
         "sample_count": "hpa_cancer_ihc_sample_count",
@@ -1424,7 +1497,8 @@ def preprocess_protein_evidence(raw, directory, features=False):
     )
     if features:
         tables["cancer_gene_features"] = assemble_features(directory, evidence)
-        report["cancer_gene_features_rows"] = len(tables["cancer_gene_features"])
+        report["cancer_gene_features_rows"] = len(
+            tables["cancer_gene_features"])
     for table, frame in tables.items():
         write_parquet(frame, directory / f"{table}.parquet")
     return report
@@ -1456,7 +1530,8 @@ def preprocess_identifiers(raw, directory):
         for record in rows:
             output.write(json.dumps(record) + "\n")
     audit_path.write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
-    enrich_crosswalk(draft, raw / "hgnc_complete_set.tsv", audit_path, annotated_hgnc)
+    enrich_crosswalk(draft, raw / "hgnc_complete_set.tsv",
+                     audit_path, annotated_hgnc)
     counts = annotate_crosswalk(raw / "gencode.v23.annotation.gtf.gz", annotated_hgnc,
                                 final)
     return update_audit(final, audit_path, counts)
@@ -1490,6 +1565,9 @@ def main():
     parser.add_argument("--min-coverage", type=float, default=0.5)
     parser.add_argument("--healthy-fold", type=float, default=4.0)
     parser.add_argument("--systemic-fold", type=float, default=2.0)
+    parser.add_argument("--systemic-fold-excl-brain", type=float,
+                        default=SYSTEMIC_FOLD_EXCL_BRAIN)
+    parser.add_argument("--exclude-spinal-cord", action="store_true")
     parser.add_argument("--min-samples", type=int, default=10)
     parser.add_argument("--fold-pseudocount", type=float, default=1.0)
     parser.add_argument("--effect-threshold", type=float, default=-0.5)
@@ -1505,7 +1583,8 @@ def main():
             or (args.limit is not None and args.limit <= 0)
             or not 0 <= args.min_coverage <= 1
             or not 0 <= args.min_dependency_coverage <= 1):
-        parser.error("Use positive sample limits and pseudocounts and coverage in [0, 1]")
+        parser.error(
+            "Use positive sample limits and pseudocounts and coverage in [0, 1]")
 
     raw, output = args.raw_dir, args.output_dir
     if not output.is_dir():

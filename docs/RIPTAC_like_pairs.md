@@ -18,7 +18,6 @@ Cancer specificity, cancer dependency and target safety are evaluated independen
 
 UCSC Xena supplies tumor and normal RNA expression and sample phenotypes. DepMap supplies cancer model metadata, CRISPR gene effects, and model RNA expression. The Human Protein Atlas supplies protein staining, quantitative CPTAC evidence, and subcellular localization. HGNC and GENCODE supply gene identifiers and biotypes, and OncoTree defines the cancer scope.
 
-The [preprocessing walkthrough](preprocess.md) lists the required downloads, reference checksums, and commands.
 
 ### 3. Data preprocessing
 
@@ -38,76 +37,7 @@ Maintain a centralized identifier mapping table containing:
 Restrict the initial screening to protein-coding genes.
 
 Retain original source identifiers and flag unresolved or ambiguous mappings. Do not automatically expand ambiguous gene-to-protein mappings into multiple candidates.
-#### Table 1 — `normal_tissue_expression`
 
-One record per gene per normal tissue.
-
-|Field|Type|
-|---|---|
-|`ensembl_id`|String|
-|`tissue_id`|String|
-|`tissue_name`|String|
-|`median_tpm`|Float|
-|`p90_tpm`|Float|
-|`sample_count`|Integer|
-|`source`|String|
-
-This table is independent of cancer type and can be reused across all searches.
-
-#### Table 2 — `cancer_specificity`
-
-One record per gene per cancer type.
-
-|Field|Type|
-|---|---|
-|`ensembl_id`|String|
-|`gene_symbol`|String|
-|`cancer_type`|String|
-|`tumor_median_tpm`|Float|
-|`tumor_sample_count`|Integer|
-|`adjacent_normal_median_tpm`|Float / Null|
-|`healthy_normal_median_tpm`|Float / Null|
-|`adjacent_fold_change`|Float / Null|
-|`healthy_fold_change`|Float / Null|
-|`max_normal_tissue_tpm`|Float|
-|`max_normal_tissue_name`|String|
-|`systemic_fold_change`|Float|
-|`tumor_coverage`|Float|
-|`specificity_tier`|Enum|
-|`is_specific`|Boolean / Null|
-
-This is the primary table used by the screening workflow.
-
-#### Table 3 — `protein_expression_evidence`
-
-One record per gene, tissue or cancer type, and evidence source.
-
-|Field|Type|
-|---|---|
-|`ensembl_id`|String|
-|`tissue_or_cancer_type`|String|
-|`cell_type`|String / Null|
-|`measurement_type`|Enum|
-|`expression_level`|String / Null|
-|`protein_log2_fc`|Float / Null|
-|`adjusted_pvalue`|Float / Null|
-|`sample_count`|Integer / Null|
-|`reliability`|String / Null|
-|`source`|String|
-
-#### Table 4 — `cancer_model_expression`
-
-One record per gene per DepMap model, or an equivalent expression matrix.
-
-|Field|Type|
-|---|---|
-|`ensembl_id`|String|
-|`model_id`|String|
-|`cancer_type`|String|
-|`expression_tpm`|Float|
-|`source_release`|String|
-
-This table supports pair-level co-expression analysis.
 
 #### 3.2. Cancer type harmonization
 
@@ -123,9 +53,7 @@ Use the [cancer resolve tools](../tools/cancer_resolution) to create a cancer ma
 
 Manually review mappings where no appropriate normal tissue or cancer subtype counterpart exists.
 
-#### 3.3. Memory-efficient processing
-
-The processor streams each compressed Xena matrix separately in batches of 500 genes. It matches each matrix to phenotype by sample ID, computes gene-level statistics on the appropriate linear scale, and joins the summaries before writing Parquet. The pipeline targets a computer with 16 GB RAM. Follow the [walkthrough](preprocess.md) to validate a LUAD pilot and build the full tables.
+The [preprocessing walkthrough](preprocess.md) lists detail information regarding the required downloads, reference checksums, commands, and the four output tables containing expression of cancer and healthy tissues, dependencies, etc.
 
 ### 4. Cancer specificity evaluation
 
@@ -160,6 +88,7 @@ Calculate the following metrics for each gene and cancer type:
 | Adjacent fold change | Tumor median / adjacent normal median |
 | Maximum normal tissue expression | Highest median expression among normal tissue groups |
 | Systemic fold change | Tumor median / maximum normal tissue median |
+| Brain-excluded systemic fold change | Tumor median / maximum median among retained GTEx normal tissue groups |
 | Highest-expressing normal tissue | Identity of the normal tissue with maximum median expression |
 
 Apply a configurable pseudocount to stabilize fold-change calculations near zero. The pseudocount must be defined in the corresponding measurement scale.
@@ -168,12 +97,13 @@ Store TPM-based expression measurements separately from normalized-count-based m
 
 #### 4.3. Initial specificity criteria
 
-| Parameter | Initial threshold |
-|---|---:|
-| Median tumor expression | >= 10 TPM |
-| Tumor coverage | >= 50% |
-| Healthy tissue fold change | >= 4 |
-| Systemic fold change | >= 2 |
+| Parameter                            | Initial threshold |
+| ------------------------------------ | ----------------: |
+| Median tumor expression              |         >= 10 TPM |
+| Tumor coverage                       |            >= 50% |
+| Healthy tissue fold change           |              >= 4 |
+| Systemic fold change                 |              >= 2 |
+| Systemic fold change excluding brain |              >= 2 |
 
 The thresholds are provisional screening parameters rather than experimentally validated RIPTAC requirements.
 
@@ -196,6 +126,10 @@ A positive specificity classification requires sufficient tumor samples and norm
 Additional specificity measurements are retained for ranking even when the binary specificity classification is negative.
 
 Cancer specificity is not evidence of target safety.
+
+For an explicitly mapped cancer originating outside the OncoTree CNS subtree, a gene can be flagged as a **BBB-dependent candidate** if it meets other criteria but fails the full systemic fold-change threshold. The ```is_bbb_dependent_candidate``` flag is separate from `is_specific` and indicates that the RNA classification depends on excluding the brain signal. The alternate assessment can be null if the required data or cancer origin are unavailable. Actual restriction by the blood–brain barrier requires independent evidence.
+
+The alternate comparison excludes amygdala, anterior cingulate cortex, caudate, cerebellar hemisphere, cerebellum, cortex, frontal cortex, hippocampus, hypothalamus, nucleus accumbens, putamen, and substantia nigra. Spinal cord, peripheral nerve, and pituitary are retained by default. Use`--exclude-spinal-cord` when preprocessing to omit the spinal cord group too.
 
 #### 4.5. Protein-level expression validation
 
@@ -221,6 +155,97 @@ Protein evidence is supplementary in the MVP and is not an automatic exclusion c
 Do not calculate quantitative fold changes from ordinal IHC measurements.
 
 Optional CPTAC data may provide additional quantitative protein-level validation.
+
+#### 4.6. Specificity module
+
+##### External input and final output
+
+The cohort API receives a resolved `Cancer` dictionary from
+`resolve_cancer()` and uses its `cancer_id` field, for example
+`{"cancer_id": "LUAD"}`. The per-target APIs also receive a target dictionary
+from `resolve_targets()` and use its `ensembl_id` field. All three APIs receive
+`data_dir`, the directory containing the processor outputs.
+[Cancer resolution](cancer_resolution.md) · [Target resolver format](technical_spec.md#shared-protein-identifier-resolution)
+
+`build_specificity_features(cancer, data_dir)` returns a pandas DataFrame
+with one row per processed Ensembl gene for the selected cancer. Standard
+anchor selection uses `is_specific`. Candidates with
+`is_bbb_dependent_candidate=True` are available as a separate group for review.
+A cancer with no processed Xena cohort returns an empty DataFrame.
+
+##### Data and reference inputs
+
+| Input in `data_dir` | Type and required content | Use |
+| --- | --- | --- |
+| `cancer_specificity.parquet` | Rows keyed by `cancer_type` and `ensembl_id`, with TPM, coverage, normalized-count fold changes, and sample counts | Select the requested cohort and classify genes using the precomputed metrics. |
+| `xena_preprocessing_audit.json` | JSON object with a `thresholds` dictionary | Supply the default RNA criteria and the TPM cutoff used to calculate coverage. |
+| `cancer_cohort_mapping.json` | JSON object with `cancers` keyed by OncoTree code and `gtex_normal_sample_ids_by_tissue` keyed by tissue | Check normal tissue coverage and look up the HPA category and its scope. |
+| `protein_expression_evidence.parquet` | Source rows with Ensembl IDs, measurement types, identity flags, cancer staining counts, and normal tissue IHC | Summarize protein evidence for the genes submitted by the cohort or per-target API. |
+
+Expression preprocessing computes the fold changes from Xena DESeq2-normalized
+counts. The specificity module reads those ratios and applies thresholds.
+[Preprocessing walkthrough and examples](preprocess.md#4-check-the-outputs)
+
+##### Data flow and module boundaries
+
+| Order              | Module and function                                                                           | Input                                                                                             | Output and next consumer                                                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1                  | `tools/specificity/xena.py` · `load_specificity(cancer_id, data_dir, ...)`                    | OncoTree code, processed Xena metrics, cohort mapping, and audit defaults with optional overrides | Cohort DataFrame with the RNA decision, reason, and separate BBB-dependent flag. The cohort API passes Ensembl IDs from either candidate group to HPA. |
+| 2                  | `tools/specificity/hpa.py` · `load_protein_expression(cancer_id, ensembl_ids, data_dir, ...)` | OncoTree code, selected Ensembl IDs, cohort mapping, and HPA evidence rows                        | Dictionary keyed by Ensembl ID. Each value contains contextual tumor staining and normal tissue evidence.                                              |
+| 3                  | `tools/specificity/features.py` · `build_specificity_features(cancer, data_dir, ...)`         | Resolved [cancer](cancer_resolution.md#cancer) and processed data directory                       | Joins the HPA summaries onto the RNA rows by Ensembl ID and returns the DataFrame for anchor selection.                                                |
+| Per-target RNA     | `tools/specificity/xena.py` · `assess_specificity(target, cancer, data_dir, ...)`             | Resolved target and [cancer](cancer_resolution.md#cancer), plus the same inputs as step 1         | One dictionary with RNA metrics, status, and reason. Missing identifiers or unavailable rows return an unknown assessment with a reason.               |
+| Per-target protein | `tools/specificity/hpa.py` · `assess_protein_expression(target, cancer, data_dir, ...)`       | Resolved target and cancer, plus the same inputs as step 2                                        | One HPA evidence dictionary with the Ensembl ID and cancer code. This lookup can be used for any resolved target.                                      |
+
+##### Record formats
+
+`?` marks a field that can be null. The table names below describe the
+returned shapes. The implementation uses pandas DataFrames and dictionaries.
+
+| Record | Fields |
+| --- | --- |
+| RNA cohort row | `ensembl_id: str`, `cancer_type: str`, `gene_symbol: str?`, processed RNA metrics and sample counts, `coverage_tpm_threshold: float`, `is_specific: bool?`, `specificity_status: str`, `specificity_reason: str`, `is_bbb_dependent_candidate: bool?`, and `systemic_fc_excl_brain: float?`. The row also carries `specificity_tier` with the same value as `specificity_status`. |
+| RNA target assessment | `ensembl_id: str?`, `cancer_id: str`, `is_specific: bool?`, `specificity_status: str`, `specificity_reason: str`. With a matching row, the dictionary includes the remaining RNA cohort fields and `source: str`. |
+| HPA evidence dictionary | `protein_support: str`, `hpa_category: str?`, `hpa_category_scope: str?`, `hpa_tumor_sample_count: int?`, `hpa_tumor_detected_count: int?`, `hpa_highest_normal_level: str?`, `hpa_normal_ihc_row_count: int`, `hpa_expressing_normal_cells: list[dict]`, `hpa_symbol_discrepancy_count: int`. Each normal-cell entry includes tissue, cell type, staining level, reliability, and source. |
+| Specificity feature row | The RNA cohort row plus `protein_support: str?` and `hpa_evidence: dict?`. Both HPA fields are null on rows skipped by the cohort HPA lookup. |
+
+This mock feature row shows selected fields from the cohort DataFrame.
+
+```json
+{
+  "ensembl_id": "ENSG00000000001",
+  "cancer_type": "LUAD",
+  "tumor_median_tpm": 28.0,
+  "tumor_coverage": 0.71,
+  "healthy_fold_change": 7.2,
+  "systemic_fold_change": 2.8,
+  "is_specific": true,
+  "specificity_status": "specific",
+  "specificity_reason": "criteria_met",
+  "protein_support": "supported",
+  "hpa_evidence": {
+    "protein_support": "supported",
+    "hpa_category": "lung cancer",
+    "hpa_category_scope": "category_context",
+    "hpa_tumor_sample_count": 12,
+    "hpa_tumor_detected_count": 9
+  }
+}
+```
+
+##### Matching and evidence rules
+
+- RNA status is `specific`, `not_specific`, or `unknown`. Unknown results
+  retain a null flag with a reason, such as `insufficient_samples`,
+  `incomplete_normal_reference`, or `no_processed_evidence`.
+- Callers can override the minimum tumor median TPM, coverage fraction, fold
+  changes, and sample count. Changing the per-sample TPM cutoff used for
+  coverage requires rerunning expression preprocessing.
+- The cohort API attaches HPA evidence to standard and BBB-dependent candidates. With the default
+  minimum of three assessed tumors in the mapped HPA category, any detection
+  is `supported` and zero detections is `discordant`. Missing or insufficient
+  evidence is `rna_only`. HPA categories can span multiple cancer subtypes.
+  Symbol discrepancies are counted for review. The RNA flag remains independent
+  of the HPA status.
 
 ### 5. Cancer dependency evaluation
 

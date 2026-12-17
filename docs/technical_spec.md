@@ -77,7 +77,6 @@ The planned `search_target_pairs(cancer_query)` orchestration function will asse
 | find_degraders                | Safety-screened target                      | Existing glue and PROTAC records                                                |
 | find_dual_degraders           | Safety-screened pair                        | Existing single compounds targeting both proteins                               |
 | classify_coverage             | Individual degrader results                 | Both, one, neither or unknown                                                   |
-| assess_specificity            | Target and cancer                           | DepMap and HPA evidence                                                         |
 | search_literature             | Pair, compounds and aliases                 | Combination, conjugation and degradation literature                             |
 | classify_maturity             | Literature evidence                         | Prior research status                                                           |
 | assess_compound_availability  | Compound                                    | Known structure, supplier or reported synthesis                                 |
@@ -86,7 +85,8 @@ The planned `search_target_pairs(cancer_query)` orchestration function will asse
 | run_screen                    | Cancer query                                | Final report with source references                                             |
 | [preprocess_expression](preprocess.md) | Xena TPM and DESeq2 matrices, cancer cohort mapping, annotated gene crosswalk | Normal tissue expression and cancer specificity Parquet tables |
 | preprocess_dependency         | DepMap gene effect, RNA and model metadata, cancer cohort mapping, annotated gene crosswalk | Cancer dependency Parquet table and model-level expression and gene-effect matrices |
-| assess_specificity            | Resolved target, cancer                     | Cancer specificity metrics and classification                                   |
+| assess_specificity            | Resolved target, cancer, processed Xena tables | RNA specificity metrics, classification, and evidence status                    |
+| build_specificity_features    | Resolved cancer and processed Xena and HPA tables | Cohort specificity classifications and contextual HPA evidence for anchor selection |
 | assess_dependency             | Resolved target, cancer                     | Cancer dependency metrics and classification                                    |
 | assess_protein_expression     | Resolved target, cancer                     | HPA protein expression evidence                                                 |
 | build_protein_features        | Cancer, processed datasets                  | Target-level specificity and dependency properties                              |
@@ -128,6 +128,8 @@ Both pathways complete their respective safety assessments before degrader looku
 | research_maturity      | Individual degraders only; simultaneous targeting proposed; combination tested; conjugation investigated; dual degrader validated; extensive development |
 | novelty_status         | Prior work found, no relevant work identified, insufficient search                                                                                       |
 | specificity_status (S) | Meets cancer specificity criteria, does not meet criteria, or unknown                                                                                    |
+| systemic_fc_excl_brain | Tumor median divided by the highest retained GTEx tissue median on the DESeq2 count scale, with the configured pseudocount |
+| is_bbb_dependent_candidate | Separate RNA flag for a non-CNS candidate that fails only the full systemic comparison and meets the brain-excluded cutoff |
 | dependency_status (L)  | Meets cancer dependency criteria, does not meet criteria, or unknown                                                                                     |
 | tumour_coverage        | Fraction of tumour samples satisfying the expression threshold                                                                                           |
 | healthy_fold_change    | Tumour expression relative to corresponding healthy tissue                                                                                               |
@@ -244,9 +246,9 @@ dualtarget/
       seed.py             # Open Targets cancer-to-gene lookup
       synlethdb.py
       synergy.py
-	specificity/           # Planned
+    specificity/
       xena.py
-      depmap.py
+      depmap.py           # Planned
       hpa.py
       features.py
     riptac/                # Planned
