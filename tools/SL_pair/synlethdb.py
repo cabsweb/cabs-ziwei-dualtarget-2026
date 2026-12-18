@@ -15,7 +15,10 @@ from .seed import find_seed_genes
 
 API = "https://api2.synlethdb.com/api"
 VERSION = "3.0"
-EXPERIMENTAL_SOURCES = {"CRISPR/CRISPRi", "RNAi", "Drug inhibition"}
+EXPERIMENTAL_SOURCES = {
+    "CRISPR/CRISPRi", "RNAi", "RNAi Screen", "GenomeRNAi",
+    "Drug inhibition", "High Throughput",
+}
 
 
 def _get_json(session: requests.Session, route: str, **params):
@@ -34,6 +37,12 @@ def _get_json(session: requests.Session, route: str, **params):
     -------
     object
         Decoded JSON response.
+
+    Examples
+    --------
+    An abbreviated partner response::
+
+        [{"x_name": "BRAF", "y_name": "PARTNER", "relation": "SL"}]
     """
     response = session.get(f"{API}{route}", params=params, timeout=(5, 15))
     response.raise_for_status()
@@ -52,6 +61,11 @@ def _cancer_key(value: str) -> str:
     -------
     str
         Case-folded words with punctuation normalized.
+
+    Examples
+    --------
+    >>> _cancer_key("Melanoma_D008545")
+    'melanoma'
     """
     name = re.sub(r"_D\d+$", "", value.strip(), flags=re.IGNORECASE)
     return " ".join(re.findall(r"[^\W_]+", name.casefold()))
@@ -111,7 +125,9 @@ def _evidence(
     # Keep every reported label. Assign a DepMap ID only on a unique match.
     for label in labels:
         ids = model_names.get(normalize_cell_line(label), set())
-        model_id = next(iter(ids)) if len(ids) == 1 else None
+        model_id = label.upper() if label.upper() in models_by_id else (
+            next(iter(ids)) if len(ids) == 1 else None
+        )
         model = models_by_id.get(model_id, {})
         cell_lines.append({
             "name": label,
@@ -126,11 +142,17 @@ def _evidence(
     ) or any(
         _cancer_key(name) in cancer_keys for name in cancers.split(";")
     )
-    source = edge.get("rel_source") or ""
+    sources = [
+        source.strip() for source in (edge.get("rel_source") or "").split(";")
+        if source.strip()
+    ]
+    experimental = next(
+        (source for source in sources if source in EXPERIMENTAL_SOURCES), None
+    )
     if edge["relation"] == "Computed_SL":
         evidence_type = "prediction"
-    elif source in EXPERIMENTAL_SOURCES:
-        evidence_type = source
+    elif experimental:
+        evidence_type = experimental
     else:
         evidence_type = "database association"
     score = edge.get("score")
@@ -140,12 +162,20 @@ def _evidence(
     direct = (
         matches_context
         and edge["relation"] == "SL"
-        and source in EXPERIMENTAL_SOURCES
+        and experimental is not None
+    )
+    genes = (edge["x_name"], edge["y_name"])
+    gene_keys = [gene.strip().casefold() for gene in genes]
+    seed_key = seed_gene.strip().casefold()
+    partner = (
+        genes[1 - gene_keys.index(seed_key)]
+        if gene_keys.count(seed_key) == 1 else None
     )
     return {
         "gene_a": edge["x_name"],
         "gene_b": edge["y_name"],
         "evidence_type": evidence_type,
+        "evidence_sources": sources,
         "cancer_match": "direct" if direct else "indirect",
         "reported_cancer": cancers or None,
         "cell_line": reported_lines or None,
@@ -164,6 +194,7 @@ def _evidence(
             "source_record_id": str(edge["edge_index"]),
             "pmid_doi": edge.get("pubmed_ids") or None,
             "seed_gene": seed_gene,
+            "partner_gene": partner,
             "seed_disease_id": disease_id,
         } for disease_id in sorted(disease_ids)],
     }

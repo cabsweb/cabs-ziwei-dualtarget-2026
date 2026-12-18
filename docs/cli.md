@@ -105,5 +105,5 @@ The runner reports assessment success, partial evidence, or failure in the JSON 
 | --- | --- |
 | `python -m tools.data_preprocess` | Prints the input inventory for `data/raw/` as JSON. This compatibility command takes zero arguments. Use the configurable preprocessing inventory stage to select a different source or output directory. |
 | `python -m tools.idmap` | Runs fixed UniProt and Open Targets resolver examples and prints their results. |
-| `python -m tools.pair_evidence.seed` | Runs a fixed melanoma seed lookup against Open Targets as a developer check. |
+| `python -m tools.SL_pair.seed` | Runs a fixed melanoma seed lookup against Open Targets as a developer check. |
 | `python -m tools.safety.fetch_genetics` | Prints gnomAD responses for the fixed developer examples. |

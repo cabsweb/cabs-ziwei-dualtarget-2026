@@ -1,6 +1,6 @@
 # Technical specification
 
-This specification records the current cancer-resolution and pair-evidence interfaces. It also tracks proposed downstream records, functions, and ranking measures.
+This specification records the current cancer-resolution, pair-evidence, and RIPTAC-like ranking interfaces. It also tracks planned downstream work.
 
 The [command-line reference](cli.md) documents the runnable entry points under `tools/`.
 
@@ -45,11 +45,11 @@ A–B and B–A represent the same unordered pair. Merge observations with match
 | Spatial evidence      | target_id, cell_line, compartment, GO_id, reliability, source_database, reference                                                                                                                                                                      |
 | Pair proximity        | pair_id, shared_compartments, spatial_match, proximity_evidence, induced_complex_evidence, reference                                                                                                                                                   |
 | Pair co-expression    | pair_id, cancer_id, coexpression_coverage, compatible_models, evaluated_model_count                                                                                                                                                                    |
-| RIPTAC orientation    | pair_id, cancer_id, anchor_id, effector_id, biological_tier, anchor_safety_status                                                                                                                                                                      |
+| RIPTAC orientation    | pair_id, orientation_id, cancer_id, anchor_id, effector_id, anchor, effector, biological_tier, biological_tier_provisional, spatial, coexpression, anchor_safety_status |
 
 A compound may have multiple targets and activity measurements. Distinguish E3 recruiters from degraded substrates.  Use UniProt accessions as target identifiers and Ensembl IDs for expression dataset lookups.
 
-Preserve the existing unordered pair_id convention. RIPTAC-like anchor–effector orientations are represented by separate downstream records without modifying TargetPair.
+The unordered `pair_id` joins the two sorted UniProt protein accessions with `:`. The `orientation_id` records the cancer and the ordered anchor and effector, such as `LUAD:P12345>Q67890`. The two directions can share a `pair_id` and carry different evidence.
 
 ## Functions
 
@@ -65,8 +65,20 @@ Preserve the existing unordered pair_id convention. RIPTAC-like anchor–effecto
 | `resolve_targets(identifiers)` | Iterable of gene symbols, aliases, or UniProt accessions | List of resolver dictionaries in the original input order. |
 | `resolve_evidence_targets(evidence_records)` | Combined `list[EvidenceRecord]` from both adapters | `dict[str, dict]` mapping original source symbols to resolver records, including failures. |
 | `merge_synergy(cancer_id, evidence_records, resolved_targets)` | OncoTree code, combined evidence, and the symbol-keyed resolver mapping | Tuple of `list[TargetPair]` and `list[UnresolvedPair]`. |
+| `rank_sl_pairs(cancer, cell_models, pairs)` | Resolved cancer, DepMap models, and resolved SL pairs | Ranked pairs with a cancer-context assessment and cached Open Targets partner association fallback. |
 
-The planned `search_target_pairs(cancer_query)` orchestration function will assemble `query`, `resolution`, `cell_models`, `pairs`, `unresolved_pairs`, and `sources`. The `sources` mapping will use `depmap`, `crispr`, and `synlethdb` keys. Its reports may also use `not_run` for sources that were skipped. See the [cancer-resolution guide](cancer_resolution.md) and [pair-evidence guide](pair_evidence.md).
+The planned `search_target_pairs(cancer_query)` orchestration function will assemble `query`, `resolution`, `cell_models`, `pairs`, `unresolved_pairs`, and `sources`. The `sources` mapping will use `depmap`, `crispr`, and `synlethdb` keys. Its reports may also use `not_run` for sources that were skipped. See the [cancer-resolution guide](cancer_resolution.md) and [pair-evidence guide](SL_pair.md).
+
+### Implemented RIPTAC-like functions
+
+| Stage | Entry points | Data passed to the next stage |
+| --- | --- | --- |
+| Preprocessing | `preprocess_expression()`, `preprocess_dependency()` | Local Parquet tables with RNA expression, dependency, and related cohort evidence. Parquet is a column-oriented file format. |
+| Gene assessment | `assess_specificity()`, `assess_dependency()`, `assess_protein_expression()`, `build_specificity_features()`, `build_protein_features()` | Gene-level features with nullable decisions. A null decision means the required evidence was unavailable or insufficient. |
+| Candidate generation | `identify_anchors()`, `identify_effectors()`, `generate_riptac_pairs()`, `classify_riptac_tier()` | Directed records linking a tumor-specific anchor to a distinct protein with measured cancer dependency. |
+| Pair assessment and ranking | `assess_spatial_codistribution()`, `assess_coexpression()`, `rank_riptac_pairs()` | Ranked orientations with shared cell compartments and model coverage. Model coverage reports the fraction of evaluable laboratory models that meet the relevant cutoffs. The joint measure requires both RNA values and a measured effector gene effect. |
+
+The ranked report includes pool sizes, the count of orientations considered, and the returned shortlist. It sets `anchor_safety_status` to `not_run`. Anchor safety integration and merging eligible orientations with the SL pathway remain planned. [Module contracts](RIPTAC_like_pairs.md#74-module-inputs-and-outputs) · [CLI](cli.md#riptac-like-pair-generation)
 
 ### Downstream and planned functions
 
@@ -85,32 +97,18 @@ The planned `search_target_pairs(cancer_query)` orchestration function will asse
 | classify_candidates           | Pair evidence                               | Categories A–G (see workflow.md)                                                |
 | rank_pairs                    | Eligible candidates and evidence            | Ranked research opportunities                                                   |
 | run_screen                    | Cancer query                                | Final report with source references                                             |
-| [preprocess_expression](preprocess.md) | Xena TPM and DESeq2 matrices, cancer cohort mapping, annotated gene crosswalk | Normal tissue expression and cancer specificity Parquet tables |
-| preprocess_dependency         | DepMap gene effect, RNA and model metadata, cancer cohort mapping, annotated gene crosswalk | Cancer dependency Parquet table and model-level expression and gene-effect matrices |
-| assess_specificity            | Resolved target, cancer, processed Xena tables | RNA specificity metrics, classification, and evidence status                    |
-| build_specificity_features    | Resolved cancer and processed Xena and HPA tables | Cohort specificity classifications and contextual HPA evidence for anchor selection |
-| assess_dependency             | Resolved target, cancer                     | Cancer dependency metrics and classification                                    |
-| assess_protein_expression     | Resolved target, cancer                     | HPA protein expression evidence                                                 |
-| build_protein_features        | Cancer, processed datasets                  | Target-level specificity and dependency properties                              |
-| assess_pair_cancer_relevance  | TargetPair, cancer, cell models             | Supplementary cancer relevance assessment                                       |
 | classify_sl_specificity       | TargetPair, specificity results             | SL pair specificity tier                                                        |
-| identify_anchors              | Cancer, protein features                    | Cancer-specific anchor candidates                                               |
-| identify_effectors            | Cancer, protein features                    | Cancer-dependent effector candidates                                            |
-| generate_riptac_pairs         | Anchor and effector candidates              | Candidate anchor–effector orientations                                          |
-| classify_riptac_tier          | RIPTAC orientation, protein features        | Biological priority tier                                                        |
-| assess_spatial_codistribution | Pair, localization evidence                 | Shared compartments and spatial compatibility                                   |
-| assess_coexpression           | Pair, cancer, DepMap expression             | Co-expression coverage and compatible cancer models                             |
 | screen_sl_safety              | Pair, target safety and biological evidence | Pair safety decision, flags and exclusion reasons                               |
 | screen_riptac_safety          | RIPTAC orientation, anchor safety evidence  | Orientation-specific safety decision                                            |
 | merge_candidate_pairs         | Eligible SL pairs and RIPTAC orientations   | Unified downstream candidates                                                   |
 
 Execution order:
 
-- SL pathway: existing cancer resolution and pair evidence pipeline → supplementary cancer relevance assessment → specificity assessment → target safety assessment → pair safety decision → spatial co-distribution.
-- RIPTAC-like pathway: cancer resolution → specificity and dependency assessment → anchor and effector selection → pair generation → biological tier classification → spatial co-distribution → anchor safety assessment.
+- SL pathway: existing cancer resolution and pair evidence pipeline → SL cancer-context ranking → expression specificity assessment → target safety assessment → pair safety decision → spatial co-distribution.
+- RIPTAC-like pathway: cancer resolution → specificity and dependency assessment → anchor and effector selection → directed pair generation → ranking by tier, localization, and model expression evidence → planned anchor safety assessment.
 - Shared downstream pathway: merge eligible candidates → degrader lookup → induced proximity, novelty and conjugation literature → classification, ranking and reporting.
 
-Both pathways complete their respective safety assessments before degrader lookup.
+The downstream workflow places safety assessment before degrader lookup in both pathways.
 
 
 ## Variables and evidence definitions
@@ -226,7 +224,7 @@ dualtarget/
   docs/
     cancer_resolution.md
     cli.md
-    pair_evidence.md
+    SL_pair.md
     safety_checker.md
     technical_spec.md
     workflow.md
@@ -244,9 +242,10 @@ dualtarget/
     cancer_resolution/    # OncoTree and DepMap model selection
       cancer.py
       depmap.py
-    pair_evidence/        # Evidence retrieval and protein-pair merging
+    SL_pair/        # Evidence retrieval and protein-pair merging
       crispr.py
-      seed.py             # Open Targets cancer-to-gene lookup
+      cancer_context.py   # SL ranking by cancer model and partner association
+      seed.py             # Open Targets seeds and disease associations
       synlethdb.py
       synergy.py
     specificity/
@@ -275,7 +274,7 @@ dualtarget/
       __init__.py
       test_cancer.py
       test_depmap.py
-    pair_evidence/
+    SL_pair/
       __init__.py
       smoke_mel_pipeline.py  # Opt-in live MEL integration tests
       test_crispr.py

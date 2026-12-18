@@ -6,7 +6,7 @@ import unittest
 
 from openpyxl import Workbook, load_workbook
 from contextlib import closing
-from tools.pair_evidence.crispr import _read_hits, search_combinatorial_crispr
+from tools.SL_pair.crispr import _read_hits, search_combinatorial_crispr
 
 
 CANCER = {"cancer_id": "MEL", "descendant_codes": []}

@@ -15,19 +15,65 @@ query DiseaseSearch($name: String!) {
 }
 """
 ASSOCIATED_TARGETS = """
-query SeedTargets($diseaseId: String!, $limit: Int!) {
+query DiseaseTargets($diseaseId: String!, $limit: Int!, $index: Int = 0) {
   disease(efoId: $diseaseId) {
     id
     associatedTargets(
-      page: {index: 0, size: $limit}
+      page: {index: $index, size: $limit}
       sort: {key: "score", direction: DESCENDING}
       indirectWeight: 0
     ) {
-      rows { score target { approvedSymbol } }
+      rows { score target { id approvedSymbol } }
     }
   }
 }
 """
+
+
+def load_disease_associations(disease_id: str) -> dict | None:
+    """Index positive direct associations by Ensembl ID and approved symbol.
+
+    Parameters
+    ----------
+    disease_id : str
+        Open Targets disease ID from find_seed_genes() or the corresponding
+        seed reference in a merged SynLethDB observation.
+
+    Returns
+    -------
+    dict or None
+        Scores keyed by Ensembl gene ID and case-folded approved symbol.
+        None indicates an unavailable disease.
+
+    Examples
+    --------
+    A result with one scored target::
+
+        {"ENSG00000157764": 0.8, "braf": 0.8}
+    """
+    scores = {}
+    page_size = 100
+    index = 0
+    # Read beyond the seed page so lower-ranked partners can be found.
+    while True:
+        disease = _query(ASSOCIATED_TARGETS, {
+            "diseaseId": disease_id, "limit": page_size, "index": index,
+        })["disease"]
+        if disease is None:
+            if index:
+                raise ValueError(
+                    "Open Targets disease disappeared during pagination."
+                )
+            return None
+        rows = disease["associatedTargets"]["rows"]
+        for row in rows:
+            if row["score"] > 0:
+                target = row["target"]
+                scores[target["id"]] = row["score"]
+                scores[target["approvedSymbol"].casefold()] = row["score"]
+        if len(rows) < page_size or rows[-1]["score"] <= 0:
+            return scores
+        index += 1
 
 
 def _query(query: str, variables: dict) -> dict:

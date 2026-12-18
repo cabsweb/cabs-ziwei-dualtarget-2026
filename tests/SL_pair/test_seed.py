@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from tools.pair_evidence.seed import API, find_seed_genes
+from tools.SL_pair.seed import API, find_seed_genes
 
 
 CANCER = {"cancer_id": "MEL", "name": "Melanoma", "aliases": []}
@@ -38,7 +38,7 @@ class FindSeedGenesTests(unittest.TestCase):
             }},
         }))
         with patch(
-            "tools.pair_evidence.seed.requests.post",
+            "tools.SL_pair.seed.requests.post",
             side_effect=[mocked_search, mocked_targets],
         ) as post:
             result = find_seed_genes(CANCER, limit=3)
@@ -55,7 +55,7 @@ class FindSeedGenesTests(unittest.TestCase):
     def test_uses_alias_when_canonical_name_has_no_exact_hit(self):
         """An exact alias can resolve a cancer after the name search fails."""
         cancer = {**CANCER, "name": "Other name", "aliases": ["melanoma"]}
-        with patch("tools.pair_evidence.seed._query", side_effect=[
+        with patch("tools.SL_pair.seed._query", side_effect=[
             {"search": {"hits": []}},
             {"search": {"hits": [{"id": DISEASE_ID, "name": "melanoma"}]}},
             {"disease": {
@@ -78,7 +78,7 @@ class FindSeedGenesTests(unittest.TestCase):
             {"id": "MONDO_OTHER", "name": "Melanoma"},
         ]):
             with self.subTest(hits=hits):
-                with patch("tools.pair_evidence.seed._query") as query:
+                with patch("tools.SL_pair.seed._query") as query:
                     query.return_value = {"search": {"hits": hits}}
                     self.assertEqual(find_seed_genes(CANCER), [])
                 query.assert_called_once()
@@ -88,7 +88,7 @@ class FindSeedGenesTests(unittest.TestCase):
         response = Mock(json=Mock(return_value={
             "errors": [{"message": "unavailable"}],
         }))
-        with patch("tools.pair_evidence.seed.requests.post") as post:
+        with patch("tools.SL_pair.seed.requests.post") as post:
             post.return_value = response
             with self.assertRaisesRegex(ValueError, "unavailable"):
                 find_seed_genes(CANCER)
@@ -98,7 +98,7 @@ class FindSeedGenesTests(unittest.TestCase):
 
     def test_rejects_invalid_limit_before_accessing_api(self):
         """Require a positive integer cap for the ranked page."""
-        with patch("tools.pair_evidence.seed.requests.post") as post:
+        with patch("tools.SL_pair.seed.requests.post") as post:
             for limit in (0, -1, True, 1.5):
                 with self.subTest(limit=limit):
                     with self.assertRaisesRegex(

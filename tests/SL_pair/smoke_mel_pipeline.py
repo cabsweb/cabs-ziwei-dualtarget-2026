@@ -12,10 +12,10 @@ import requests
 
 from tools.cancer_resolution.cancer import resolve_cancer
 from tools.cancer_resolution.depmap import find_cell_models
-from tools.pair_evidence.crispr import search_combinatorial_crispr
-from tools.pair_evidence.seed import DEFAULT_LIMIT, find_seed_genes
-from tools.pair_evidence.synlethdb import search_synlethdb
-from tools.pair_evidence.synergy import merge_synergy, resolve_evidence_targets
+from tools.SL_pair.crispr import search_combinatorial_crispr
+from tools.SL_pair.seed import DEFAULT_LIMIT, find_seed_genes
+from tools.SL_pair.synlethdb import search_synlethdb
+from tools.SL_pair.synergy import merge_synergy, resolve_evidence_targets
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

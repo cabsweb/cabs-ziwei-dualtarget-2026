@@ -1,6 +1,6 @@
 # Cancer and cell-model resolution
 
-This stage resolves a user-entered cancer name or OncoTree code and selects its DepMap cell models. Its output supplies the disease scope and cell-line context for [pair evidence retrieval](pair_evidence.md).
+This stage resolves a user-entered cancer name or OncoTree code and selects its DepMap cell models. Its output supplies the disease scope and cell-line context for [pair evidence retrieval](SL_pair.md).
 
 ## Inputs and handoff
 

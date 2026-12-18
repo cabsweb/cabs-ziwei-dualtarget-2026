@@ -12,16 +12,17 @@ flowchart TD
     A[Cancer input] --> B[Resolve cancer and identifiers]
 
     B --> C[SL pair retrieval]
-    B --> D[RIPTAC-like pair generation]
+    B --> D[Select RIPTAC-like anchors and effectors]
 
     C --> E[Assess SL evidence]
-    D --> F[Identify specific anchors and lethal effectors]
+    D --> F[Generate anchor–effector orientations]
 
-    E --> G[biological ranking]
-    F --> H[Spatial co-distribution and biological ranking]
+    E --> G[Rank SL pairs by cancer context]
+    F --> H[Rank by gene and paired-model evidence]
 
-    G --> I[SL safety assessment]
-    H --> J[RIPTAC-like safety assessment]
+    G --> GX[Assess tumor-to-normal expression for both SL targets]
+    GX --> I[SL safety assessment]
+    H --> J[Planned RIPTAC-like anchor safety assessment]
 
     I --> K{Both targets pass?}
     J --> L{Eligible anchor passes?}
@@ -54,64 +55,31 @@ flowchart TD
 
 ### Synthetic lethality (SL) Pair evidence retrieval
 
-The local CRISPR branch uses the resolved cancer and its DepMap cell models to select workbook hits. The SynLethDB branch retrieves up to five ranked seed genes for the resolved cancer from Open Targets, then requests each gene's partners from SynLethDB. A seed association identifies which genes to search. Pair evidence and its cancer context come from the retrieved records. See [pair evidence retrieval and merging](pair_evidence.md).
+The local CRISPR branch uses the resolved cancer and its DepMap cell models to select workbook hits. The SynLethDB branch retrieves up to five ranked seed genes for the resolved cancer from Open Targets, then requests each gene's partners from SynLethDB. A seed association identifies which genes to search. Pair evidence and its cancer context come from the retrieved records. The ranking uses matched DepMap models first and checks the partner’s Open Targets disease association when no model matches. Pairs with missing association evidence remain in a lower tier. See [pair evidence retrieval and ranking](SL_pair.md).
 
 ### RIPTAC-like pathway pair generation
 
-Classical RIPTAC requires an anchor protein and a pan-essential effector protein.  These protein does not need to be disease drivers. RIPTAC binds the two protein and disrupts the function of effector protein to kill the target cells. In our case, the anchor protein must be cancer-specific and pass safety screening, while the effector protein can be a cancer driver or pan-essential protein, preferrably with cancer dependency. 
+The implemented pathway takes an OncoTree cancer code and ranks candidate pairs from local evidence. An **anchor** is a protein selected for tumor-specific expression. An **effector** is a protein whose loss impairs growth or survival in the selected cancer models, typically laboratory cell lines tested by DepMap.
 
-Build a unified protein feature database using:
-- UCSC Xena: cancer specificity, tumor expression abundance and tumor coverage.
-- DepMap: cancer dependency and cancer model co-expression.
-- Human Protein Atlas: protein expression validation and subcellular localization.
-Use TPM for RNA abundance and expression coverage, and DESeq2-standardized counts for tumor–normal expression comparisons.
+1. **Select the pools.** Xena supplies tumor and normal RNA expression. DepMap supplies gene dependency measurements. The Human Protein Atlas adds protein staining evidence for context. A separate blood–brain barrier (BBB) review flag marks genes that pass the alternate comparison after specified brain tissues are excluded.
+2. **Generate directed pairs.** Each pair contains two distinct proteins. An **orientation** assigns one protein as anchor and the other as effector. When both proteins qualify for both roles, the module considers both directions.
+3. **Rank the orientations.** Biological tiers reflect which roles each protein can support. HPA annotations show whether the proteins have an annotated cell compartment in common. DepMap co-expression measures how often both genes meet their RNA cutoffs in the same models. The joint measure also checks effector dependency in those models.
 
-Cancer specificity is evaluated using:
-1. Minimum tumor RNA expression (>=10 TPM).
-2. Tumor vs. corresponding healthy tissue fold change (>= four folds).
-3. Tumor vs. highest-expressing normal tissue fold change (>= two folds)
-4. Tumor expression coverage (>= 50%).
-Threshold are initial values and need to be adjusted after pre-processing datasets
+Run `python -m tools.riptac.candidates LUAD --limit 10` to produce a ranked JSON shortlist for review. The current run ends at this shortlist, with anchor safety recorded as `not_run`. [RIPTAC-like module details](RIPTAC_like_pairs.md) · [Command-line options](cli.md#riptac-like-pair-generation)
 
-Afterwards, we check if the proteins are located in the same or potentially overlapped cell compartment from HPA sub-cellular co-localization and if the proteins are co-expressed in the cancer cell model from DepMap RNA expression. Proteins are separated into
-- Anchor pool A: proteins satisfying S = True.
-- Effector pool E: proteins satisfying L = True.
+### Tumor-to-normal expression specificity (SL)
 
-Generate candidate anchor–effector orientations:
+After ranking by cancer relevance, call `assess_specificity(target, cancer, data_dir)` from `tools/specificity/xena.py` for both resolved targets using the same cancer and processed Xena data. Report both assessments. Flag the pair as meeting the expression criteria when both results are `True`, failing the criteria when either result is `False`, and unresolved when neither result is `False` and at least one is unknown. This expression assessment is supplementary to the cancer-context rank and separate from target safety. [Expression metrics and criteria](RIPTAC_like_pairs.md#4-cancer-specificity-evaluation)
 
-$$
-P = \{(a, e) | a in A, e in E, a != e\}
-$$
-
-*Assignment rule*
-
-| Protein A | Protein B | Anchor                   | Effector      |
-| --------- | --------- | ------------------------ | ------------- |
-| S         | L         | A                        | B             |
-| S+L       | L         | A                        | B             |
-| S         | S+L       | A                        | B             |
-| S+L       | S+L       | Safety-qualified protein | Other protein |
-S = cancer-specific; L = lethal or cancer-dependent
 ### Target safety (SL)
 
 Call `assess_target_safety(target, disease=None)` for both resolved proteins before degrader lookup. The checker uses genetic loss of function as a proxy for protein degradation. It assesses phenome-wide associations using Open Targets human burden data and verified rows from `data/raw/genetic_safety_manual.csv`, loss-of-function tolerance from gnomAD, normal-tissue RNA expression from the Human Protein Atlas, and mouse knockout phenotypes from Open Targets.
 
 Report each target's component scores, findings, evidence references, screening status, and genetic red flags. Missing or failed evidence yields an unscored component. The aggregate safety score and pair-exclusion rule are pending validation. Once that rule is defined, excluded pairs will skip degrader lookup. See the [safety checker guide](safety_checker.md).
 
-### Target safety (RIPTAC-like)
+### Planned target safety (RIPTAC-like)
 
-We assign the cancer-specific protein passing safety screening as the anchor. If both proteins are cancer-specific and lethal, either protein can serve as the anchor. In this case, at least one protein must pass safety screening. The pair is excluded if neither eligible anchor passes safety screening.
-*Exclusion rules*
-
-| Protein A safety      | Protein B safety | Decision                             |
-| --------------------- | ---------------- | ------------------------------------ |
-| Acceptable            | Acceptable       | Retain; either can serve as anchor   |
-| Acceptable            | Safety concern   | Conditional candidate if A is anchor |
-| Safety concern        | Acceptable       | Conditional candidate if B is anchor |
-| Safety concern        | Safety concern   | Exclude                              |
-| Insufficient evidence | Acceptable       | Retain with uncertainty flag         |
-### Specificity
-
+The planned safety stage checks the anchor for each eligible orientation. A pair can advance if at least one orientation has an acceptable anchor. When evidence is insufficient for the other eligible anchor, the report retains that uncertainty.
 ## Proposed score system
 
 | Criterion for target pair                    | Revised weight |

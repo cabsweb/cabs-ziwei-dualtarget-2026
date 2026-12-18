@@ -12,7 +12,7 @@ The database should enable:
 - Evaluation of protein expression and spatial compatibility.
 - Identification of cancer models suitable for investigating candidate pairs.
 
-Cancer specificity, cancer dependency and target safety are evaluated independently.
+Cancer specificity, cancer dependency and target safety are evaluated independently. The SL workflow also ranks pairs by cancer context using evidence from matching cell models and partner disease associations. [SL cancer-context ranking](SL_pair.md#cancer-context-ranking)
 
 ### 2. Source datasets
 

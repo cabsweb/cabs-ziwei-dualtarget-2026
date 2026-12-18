@@ -37,6 +37,11 @@ def _optional_number(value) -> float | None:
     -------
     float or None
         Numeric measurement or None when missing.
+
+    Examples
+    --------
+    >>> _optional_number("-1.5")
+    -1.5
     """
     if value is None or str(value).strip().casefold() in {"", "na", "n/a"}:
         return None
@@ -51,9 +56,9 @@ def _read_hits(rows, model_ids, model_names):
     rows : iterator of tuple
         Worksheet rows beginning with the Table S4 header.
     model_ids : set of str
-        DepMap IDs in the cancer scope.
+        DepMap IDs selected from find_cell_models() for the cancer scope.
     model_names : dict of str to set of str
-        Candidate model IDs for each normalized label.
+        Candidate model IDs per label from index_cell_line_names().
 
     Returns
     -------
@@ -61,6 +66,14 @@ def _read_hits(rows, model_ids, model_names):
         Evidence records, unmatched labels, whether any scoped model
         appeared in the worksheet, and the number of flagged rows rejected
         by the reported GI and FDR checks.
+
+    Examples
+    --------
+    A result with one qualifying interaction, shown with abbreviated
+    evidence fields::
+
+        ([{"gene_a": "SEC23A", "gene_b": "SEC23B",
+           "depmap_id": "ACH-000219", "synergy_score": -1.3755}], [], True, 0)
     """
     columns = next(rows, ())
     missing = COLUMNS.difference(columns)
@@ -134,9 +147,9 @@ def search_combinatorial_crispr(
     Parameters
     ----------
     cancer : dict
-        Resolved cancer with its OncoTree code and descendant codes.
+        Cancer record from resolve_cancer() with its OncoTree scope.
     cell_models : list of dict
-        DepMap models expected to be in the cancer scope.
+        DepMap models from find_cell_models().
     workbook : str or pathlib.Path
         Path to the published supplemental workbook.
 

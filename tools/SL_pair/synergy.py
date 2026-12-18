@@ -208,6 +208,11 @@ def _add_observation(evidence: list[dict], record: dict) -> None:
     # Preserve per-line mappings even when the first observation used the
     # legacy cell_line and depmap_id fields alone.
     for duplicate in (*duplicate_records, record):
+        if "evidence_sources" in duplicate:
+            sources = existing.setdefault("evidence_sources", [])
+            existing["evidence_sources"] = list(dict.fromkeys(
+                [*sources, *duplicate["evidence_sources"]]
+            ))
         if "cell_lines" in duplicate:
             lines = existing.setdefault("cell_lines", [])
             for line in duplicate["cell_lines"]:
@@ -230,8 +235,8 @@ def merge_synergy(
     evidence_records : list of dict
         Combined evidence from the source adapters.
     resolved_targets : dict
-        Original gene symbols mapped to existing protein resolver records from
-        resolve_evidence_gene
+        Original gene symbols mapped to protein resolver records from
+        resolve_evidence_targets().
 
     Returns
     -------

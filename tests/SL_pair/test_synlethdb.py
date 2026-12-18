@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from tools.pair_evidence.synlethdb import API, search_synlethdb
+from tools.SL_pair.synlethdb import API, search_synlethdb
 
 
 CANCER = {
@@ -46,8 +46,8 @@ def response(payload):
 class SynLethDBTests(unittest.TestCase):
     """Verify the live wire format and source failure behavior."""
 
-    @patch("tools.pair_evidence.synlethdb.requests.Session")
-    @patch("tools.pair_evidence.synlethdb.find_seed_genes")
+    @patch("tools.SL_pair.synlethdb.requests.Session")
+    @patch("tools.SL_pair.synlethdb.find_seed_genes")
     def test_reads_default_seeds_then_queries_pairs(
         self, seed_lookup, session
     ):
@@ -94,7 +94,7 @@ class SynLethDBTests(unittest.TestCase):
         models = [{**MODEL, "aliases": ["A375", "SHARED"]}, lung,
                   duplicate_alias]
         reported = "A 375; A549; SHARED; UNKNOWN; A549"
-        with patch("tools.pair_evidence.synlethdb._get_json") as get:
+        with patch("tools.SL_pair.synlethdb._get_json") as get:
             get.return_value = [
                 {**EDGE, "cell_lines": reported},
                 {**EDGE, "cell_lines": "A549"},
@@ -124,8 +124,8 @@ class SynLethDBTests(unittest.TestCase):
             result["report"]["unmatched_cell_lines"], ["SHARED", "UNKNOWN"]
         )
 
-    @patch("tools.pair_evidence.synlethdb.requests.Session")
-    @patch("tools.pair_evidence.synlethdb.find_seed_genes")
+    @patch("tools.SL_pair.synlethdb.requests.Session")
+    @patch("tools.SL_pair.synlethdb.find_seed_genes")
     def test_no_seeds_means_no_coverage(self, seed_lookup, session):
         """Distinguish an uncovered seed lookup from an empty partner array.
 
@@ -149,7 +149,7 @@ class SynLethDBTests(unittest.TestCase):
         self.assertEqual(result["report"]["status"], "empty")
         seed_lookup.assert_called_once_with(CANCER)
 
-    @patch("tools.pair_evidence.synlethdb.requests.Session")
+    @patch("tools.SL_pair.synlethdb.requests.Session")
     def test_preserves_results_when_one_gene_request_fails(self, session):
         """Keep evidence from successful GETs and mark the result incomplete.
 
@@ -178,7 +178,7 @@ class SynLethDBTests(unittest.TestCase):
         """Keep a seed API failure distinct from a successful empty lookup."""
         lookup = Mock(side_effect=requests.Timeout("seed lookup timed out"))
         with patch(
-            "tools.pair_evidence.synlethdb.requests.Session"
+            "tools.SL_pair.synlethdb.requests.Session"
         ) as session:
             result = search_synlethdb(CANCER, [], seed_lookup=lookup)
         session.return_value.__enter__.return_value.get.assert_not_called()

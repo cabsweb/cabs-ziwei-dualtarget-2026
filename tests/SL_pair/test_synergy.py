@@ -4,7 +4,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 
-from tools.pair_evidence.synergy import merge_synergy, resolve_evidence_targets
+from tools.SL_pair.synergy import merge_synergy, resolve_evidence_targets
 
 
 TARGETS = {
@@ -36,7 +36,7 @@ class ResolveEvidenceTargetsTests(unittest.TestCase):
         ]
         missing = {"found": False, "ambiguous": True, "alternatives": ["X"]}
         with patch(
-            "tools.pair_evidence.synergy.resolve_targets",
+            "tools.SL_pair.synergy.resolve_targets",
             return_value=[TARGETS["BRAF"], TARGETS["EGFR"], missing],
         ) as resolve:
             result = resolve_evidence_targets(evidence)
@@ -51,7 +51,7 @@ class ResolveEvidenceTargetsTests(unittest.TestCase):
 
     def test_empty_input_avoids_resolver_calls(self):
         """Return an empty mapping for an empty evidence list."""
-        with patch("tools.pair_evidence.synergy.resolve_targets") as resolve:
+        with patch("tools.SL_pair.synergy.resolve_targets") as resolve:
             self.assertEqual(resolve_evidence_targets([]), {})
         resolve.assert_not_called()
 
