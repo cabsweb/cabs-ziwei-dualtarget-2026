@@ -2,43 +2,117 @@
 
 ## Objective
 
-Develop a functional computational demo within 20 days for researchers in research institutes and small biotechnology companies. Given a cancer type, identify synergistic protein pairs with acceptable preliminary target safety and existing individual molecular glues or proteolysis-targeting chimera (PROTACs) that could serve as starting materials for future conjugation research. Established dual-target compounds are reported for context, not prioritized as new opportunities. No novel glue design, synthesis or mandatory molecular docking is included.
+Develop a functional computational demo within 20 days for researchers in research institutes and small biotechnology companies. Given a cancer type, identify target protein pairs (synthetic lethality or Regulated induced proximity targeting chimeras (RIPTAC)-like pairs) with acceptable preliminary target safety and existing individual molecular glues or proteolysis-targeting chimera (PROTACs) that could serve as starting materials for future conjugation research. Established dual-target compounds are reported for context, not prioritized as new opportunities. No novel glue design, synthesis or mandatory molecular docking is included.
 Future development may include spatial proximity, whole genome scan for sythetic lethality...
 
 ## Workflow
 
 ```mermaid
 flowchart TD
- A[Cancer input] --> B[Resolve cancer and cell models]
- B --> C1[Retrieve local CRISPR hits]
- B --> C2[Find seed genes with Open Targets]
- C2 --> C3[Retrieve SynLethDB partners]
- C1 --> D[Resolve proteins and merge pair evidence]
- C3 --> D
- D --> E[Assess each protein target]
- E --> F{Excluded by pair safety rule?}
- F -- Yes --> G[Exclude pair]
- F -- No --> H[Search molecular glues and PROTACs]
- H --> I{Both targets covered?}
- I -- No --> J[Report incomplete coverage]
- I -- Yes --> K[Specificity assessment]
- K --> L[Search prior combination and conjugation studies]
- L --> M{Established dual degrader?}
- M -- Yes --> N[Reference cases]
- M -- No --> O[Research opportunities]
+    A[Cancer input] --> B[Resolve cancer and identifiers]
+
+    B --> C[SL pair retrieval]
+    B --> D[RIPTAC-like pair generation]
+
+    C --> E[Assess SL evidence]
+    D --> F[Identify specific anchors and lethal effectors]
+
+    E --> G[biological ranking]
+    F --> H[Spatial co-distribution and biological ranking]
+
+    G --> I[SL safety assessment]
+    H --> J[RIPTAC-like safety assessment]
+
+    I --> K{Both targets pass?}
+    J --> L{Eligible anchor passes?}
+
+    K -->|No| M[Exclude from SL pathway]
+    L -->|No| N[Exclude from RIPTAC-like pathway]
+
+    K -->|Yes| O[Eligible SL pairs]
+    L -->|Yes| P[Assign anchor and effector]
+
+    O --> Q[Merge eligible pairs]
+    P --> Q
+
+    Q --> R[Search existing MGs and PROTACs]
+    R --> S{Both targets covered?}
+
+    S -->|No| T[Report incomplete coverage]
+    S -->|Yes| U[Search induced proximity and conjugation literature]
+
+    U --> V{Established dual-target strategy?}
+    V -->|Yes| W[Established reference cases]
+    V -->|No| X[Research opportunities]
+
+    W --> Y[Final report]
+    X --> Y
+    T --> Y
+    M --> Y
+    N --> Y
 ```
 
-### Pair evidence retrieval
+### Synthetic lethality (SL) Pair evidence retrieval
 
 The local CRISPR branch uses the resolved cancer and its DepMap cell models to select workbook hits. The SynLethDB branch retrieves up to five ranked seed genes for the resolved cancer from Open Targets, then requests each gene's partners from SynLethDB. A seed association identifies which genes to search. Pair evidence and its cancer context come from the retrieved records. See [pair evidence retrieval and merging](pair_evidence.md).
 
-### Target safety screening
+### RIPTAC-like pathway pair generation
+
+Classical RIPTAC requires an anchor protein and a pan-essential effector protein.  These protein does not need to be disease drivers. RIPTAC binds the two protein and disrupts the function of effector protein to kill the target cells. In our case, the anchor protein must be cancer-specific and pass safety screening, while the effector protein can be a cancer driver or pan-essential protein, preferrably with cancer dependency. 
+
+Build a unified protein feature database using:
+- UCSC Xena: cancer specificity, tumor expression abundance and tumor coverage.
+- DepMap: cancer dependency and cancer model co-expression.
+- Human Protein Atlas: protein expression validation and subcellular localization.
+Use TPM for RNA abundance and expression coverage, and DESeq2-standardized counts for tumor–normal expression comparisons.
+
+Cancer specificity is evaluated using:
+1. Minimum tumor RNA expression (>=10 TPM).
+2. Tumor vs. corresponding healthy tissue fold change (>= four folds).
+3. Tumor vs. highest-expressing normal tissue fold change (>= two folds)
+4. Tumor expression coverage (>= 50%).
+Threshold are initial values and need to be adjusted after pre-processing datasets
+
+Afterwards, we check if the proteins are located in the same or potentially overlapped cell compartment from HPA sub-cellular co-localization and if the proteins are co-expressed in the cancer cell model from DepMap RNA expression. Proteins are separated into
+- Anchor pool A: proteins satisfying S = True.
+- Effector pool E: proteins satisfying L = True.
+
+Generate candidate anchor–effector orientations:
+
+$$
+P = \{(a, e) | a in A, e in E, a != e\}
+$$
+
+*Assignment rule*
+
+| Protein A | Protein B | Anchor                   | Effector      |
+| --------- | --------- | ------------------------ | ------------- |
+| S         | L         | A                        | B             |
+| S+L       | L         | A                        | B             |
+| S         | S+L       | A                        | B             |
+| S+L       | S+L       | Safety-qualified protein | Other protein |
+S = cancer-specific; L = lethal or cancer-dependent
+### Target safety (SL)
 
 Call `assess_target_safety(target, disease=None)` for both resolved proteins before degrader lookup. The checker uses genetic loss of function as a proxy for protein degradation. It assesses phenome-wide associations using Open Targets human burden data and verified rows from `data/raw/genetic_safety_manual.csv`, loss-of-function tolerance from gnomAD, normal-tissue RNA expression from the Human Protein Atlas, and mouse knockout phenotypes from Open Targets.
 
 Report each target's component scores, findings, evidence references, screening status, and genetic red flags. Missing or failed evidence yields an unscored component. The aggregate safety score and pair-exclusion rule are pending validation. Once that rule is defined, excluded pairs will skip degrader lookup. See the [safety checker guide](safety_checker.md).
 
-## Proposed score system for SL pairs
+### Target safety (RIPTAC-like)
+
+We assign the cancer-specific protein passing safety screening as the anchor. If both proteins are cancer-specific and lethal, either protein can serve as the anchor. In this case, at least one protein must pass safety screening. The pair is excluded if neither eligible anchor passes safety screening.
+*Exclusion rules*
+
+| Protein A safety      | Protein B safety | Decision                             |
+| --------------------- | ---------------- | ------------------------------------ |
+| Acceptable            | Acceptable       | Retain; either can serve as anchor   |
+| Acceptable            | Safety concern   | Conditional candidate if A is anchor |
+| Safety concern        | Acceptable       | Conditional candidate if B is anchor |
+| Safety concern        | Safety concern   | Exclude                              |
+| Insufficient evidence | Acceptable       | Retain with uncertainty flag         |
+### Specificity
+
+## Proposed score system
 
 | Criterion for target pair                    | Revised weight |
 | -------------------------------------------- | -------------- |
@@ -84,16 +158,17 @@ Documentation checked 2026-12-06. Public access does not necessarily permit comm
 
 The protein checker uses gnomAD, HPA, Open Targets, and the local manual evidence table. The compound and clinical sources below provide broader research context.
 
-| Resource / documentation                                                                                                                           | Function                                          | Access requirements                                                                                                                                                                                                | Status                                                                      |
-| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| [ChEMBL web services](https://www.ebi.ac.uk/training/online/courses/chembl-quick-tour/accessing-chembl-data/programmatic-access-via-web-services/) | Available drugs and target relationships          | Public web services documented; no key shown in guide                                                                                                                                                              | Verified                                                                    |
-| [gnomAD](https://gnomad.broadinstitute.org/)                                                                                                       | Genetic constraint and loss-of-function tolerance | Browser publicly accessible; programmatic access requirements not confirmed                                                                                                                                        | Verified                                                                    |
-| [openFDA authentication](https://open.fda.gov/apis/authentication/)                                                                                | Adverse event reports, proceed without key        | Free key available; documented limits without key: 1,000/day/IP; with key: 120,000/day/key; both 240/min                                                                                                           | Verified                                                                    |
-| [ClinicalTrials.gov API v2](https://clinicaltrials.gov/data-api)                                                                                   | Trial findings, ignored                           | Public REST API; no key for public record retrieval                                                                                                                                                                | Verified                                                                    |
-| [DepMap data guide](https://depmap.org/portal/data_page/)                                                                                          | Cancer dependency and cell model metadata         | Public releases via Figshare; file-specific licenses (generally CC BY 4.0 for DepMap-generated data; [license guidance](https://forum.depmap.org/t/license-for-data-found-in-the-depmap-portal/130)); cite release | Download CRISPRGeneEffect.csv Model.csv CRISPRInferredCommonEssentials.csv` |
-| [HPA download](https://www.proteinatlas.org/about/download), [programmatic guide](https://www.proteinatlas.org/about/help/dataaccess)              | Normal/cancer expression and localization         | Public bulk downloads and Ensembl-ID XML/TSV/JSON endpoints; guide examples use no key; reuse terms not confirmed                                                                                                  | Verified                                                                    |
-| [Open Targets](https://platform.opentargets.org/)                                                                                                  | Supplementary target safety                       | Free platform, GraphQL and downloads; key not specified in reviewed material                                                                                                                                       | Verified                                                                    |
-| [UCSC Xena](https://xenabrowser.net/), TCGA, GTEx, CPTAC                                                                                           | Supplementary tumour/normal RNA or protein data   | Specific dataset and controlled-access requirements not confirmed                                                                                                                                                  |                                                                             |
+| Resource / documentation                                                                                                                           | Function                                          | Access requirements                                                                                                                                                                                                | Status                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ChEMBL web services](https://www.ebi.ac.uk/training/online/courses/chembl-quick-tour/accessing-chembl-data/programmatic-access-via-web-services/) | Available drugs and target relationships          | Public web services documented; no key shown in guide                                                                                                                                                              | Verified                                                                                                                                                |
+| [gnomAD](https://gnomad.broadinstitute.org/)                                                                                                       | Genetic constraint and loss-of-function tolerance | Browser publicly accessible; programmatic access requirements not confirmed                                                                                                                                        | Verified                                                                                                                                                |
+| [openFDA authentication](https://open.fda.gov/apis/authentication/)                                                                                | Adverse event reports, proceed without key        | Free key available; documented limits without key: 1,000/day/IP; with key: 120,000/day/key; both 240/min                                                                                                           | Verified                                                                                                                                                |
+| [ClinicalTrials.gov API v2](https://clinicaltrials.gov/data-api)                                                                                   | Trial findings, ignored                           | Public REST API; no key for public record retrieval                                                                                                                                                                | Verified                                                                                                                                                |
+| [DepMap data guide](https://depmap.org/portal/data_page/)                                                                                          | Cancer dependency and cell model metadata         | Public releases via Figshare; file-specific licenses (generally CC BY 4.0 for DepMap-generated data; [license guidance](https://forum.depmap.org/t/license-for-data-found-in-the-depmap-portal/130)); cite release | Download CRISPRGeneEffect.csv Model.csv CRISPRInferredCommonEssentials.csv OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv                           |
+| [HPA download](https://www.proteinatlas.org/about/download), [programmatic guide](https://www.proteinatlas.org/about/help/dataaccess)              | Normal/cancer expression and localization         | Public bulk downloads and Ensembl-ID XML/TSV/JSON endpoints; guide examples use no key; reuse terms not confirmed                                                                                                  | Verified. Download `normal_ihc_data.tsv.zip` `cancer_data.tsv.zip` `subcellular_location.tsv.zip` `cancer_cptac.tsv.zip` `rna_tissue_consensus.tsv.zip` |
+| [Open Targets](https://platform.opentargets.org/)                                                                                                  | Supplementary target safety                       | Free platform, GraphQL and downloads; key not specified in reviewed material                                                                                                                                       | Verified                                                                                                                                                |
+| [UCSC Xena](https://xenabrowser.net/), TCGA, GTEx, CPTAC                                                                                           | Supplementary tumour/normal RNA or protein data   | Specific dataset and controlled-access requirements not confirmed                                                                                                                                                  | Download `TcgaTargetGtex_rsem_gene_tpm.gz` `TcgaTargetGTEX_phenotype.txt.gz` `TCGA-GTEx-TARGET-gene-exp-counts.deseq2-normalized.log2.gz`               |
+
 
 ### Degraders, literature and availability
 

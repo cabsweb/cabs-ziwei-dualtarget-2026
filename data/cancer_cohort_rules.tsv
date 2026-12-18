@@ -1,0 +1,23 @@
+oncotree_code	tcga_disease	gtex_tissues	hpa_category	review_note
+AML	Acute Myeloid Leukemia			No matched normal hematopoietic cohort selected. Healthy whole blood requires a comparator review.
+ACC	Adrenocortical Cancer	Adrenal Gland		
+BLCA	Bladder Urothelial Carcinoma	Bladder	urothelial cancer	
+BRCA	Breast Invasive Carcinoma	Breast - Mammary Tissue	breast cancer	
+CHOL	Cholangiocarcinoma			Bile duct comparator unavailable. Liver is a potential surrogate requiring review.
+COAD	Colon Adenocarcinoma	Colon - Sigmoid|Colon - Transverse	colorectal cancer	
+READ	Rectum Adenocarcinoma		colorectal cancer	No rectum-specific GTEx group. Colon requires review as a surrogate.
+HNSC	Head & Neck Squamous Cell Carcinoma		head and neck cancer	Multiple anatomical sites. No common matched GTEx tissue selected.
+CHRCC	Kidney Chromophobe	Kidney - Cortex	renal cancer	
+CCRCC	Kidney Clear Cell Carcinoma	Kidney - Cortex	renal cancer	
+PRCC	Kidney Papillary Cell Carcinoma	Kidney - Cortex	renal cancer	
+HCC	Liver Hepatocellular Carcinoma	Liver	liver cancer	
+LUAD	Lung Adenocarcinoma	Lung	lung cancer	
+LUSC	Lung Squamous Cell Carcinoma	Lung	lung cancer	
+PAAD	Pancreatic Adenocarcinoma	Pancreas	pancreatic cancer	
+PRAD	Prostate Adenocarcinoma	Prostate	prostate cancer	
+SKCM	Skin Cutaneous Melanoma	Skin - Not Sun Exposed (Suprapubic)|Skin - Sun Exposed (Lower Leg)	melanoma	
+STAD	Stomach Adenocarcinoma	Stomach	stomach cancer	
+THYM	Thymoma			No thymus-specific GTEx group.
+UCS	Uterine Carcinosarcoma	Uterus	endometrial cancer	
+UEC	Uterine Corpus Endometrioid Carcinoma	Uterus	endometrial cancer	
+UM	Uveal Melanoma			No uveal GTEx group. HPA melanoma category is not assigned.

@@ -4,6 +4,8 @@ The checker screens each resolved protein target after identifier mapping and be
 
 ## Structure
 
+The [standalone safety command options](cli.md#standalone-target-safety-runner) describe the JSON query and output paths.
+
 | File | Responsibility |
 | --- | --- |
 | [`tools/identifiers.py`](../tools/identifiers.py) | Resolves candidate protein identifiers through the shared UniProt resolver. |
