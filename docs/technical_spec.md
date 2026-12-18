@@ -2,6 +2,8 @@
 
 This specification records the current cancer-resolution and pair-evidence interfaces. It also tracks proposed downstream records, functions, and ranking measures.
 
+The [command-line reference](cli.md) documents the runnable entry points under `tools/`.
+
 ## Data structures
 
 ### Implemented cancer-resolution and pair-evidence contracts
@@ -223,6 +225,7 @@ dualtarget/
       genetic_safety_manual.csv
   docs/
     cancer_resolution.md
+    cli.md
     pair_evidence.md
     safety_checker.md
     technical_spec.md

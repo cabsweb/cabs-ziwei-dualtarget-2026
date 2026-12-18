@@ -160,6 +160,8 @@ Optional CPTAC data may provide additional quantitative protein-level validation
 
 ##### External input and final output
 
+The [specificity command options](cli.md#cancer-specificity-summary) describe how to run a cohort summary from the terminal.
+
 The cohort API receives a resolved `Cancer` dictionary from `resolve_cancer()` and uses its `cancer_id` field, for example `{"cancer_id": "LUAD"}`. The per-target APIs also receive a target dictionary from `resolve_targets()` and use its `ensembl_id` field. All three APIs receive
 `data_dir`, the directory containing the processor outputs.
 [Cancer resolution](cancer_resolution.md) · [Target resolver format](technical_spec.md#shared-protein-identifier-resolution)
@@ -374,23 +376,7 @@ Rank pairs using the following order:
 
 Avoid introducing an arbitrarily weighted composite score in the MVP.
 
-#### 7.4. Safety screening
-
-Apply the mechanism-specific safety rules defined in the main workflow.
-
-- SL pathway: both targets must satisfy the configured safety rule.
-- RIPTAC-like pathway: the eligible anchor must satisfy the configured safety rule.
-- For pairs with two eligible anchor orientations, evaluate each orientation independently.
-
-Cache target safety results to avoid repeated queries for the same target.
-
-No additional effector safety flag or exclusion rule is introduced.
-
-Complete the applicable safety assessment before searching molecular glues, PROTACs and induced-proximity literature.
-
-Passing target-level safety screening does not establish combination or compound-level safety.
-
-#### 7.5. Module inputs and outputs
+#### 7.4. Module inputs and outputs
 
 | Order | Function | Input | Output and next consumer |
 | --- | --- | --- | --- |
@@ -408,7 +394,7 @@ Run the local screening example from the project root with the processed tables 
 python -m tools.riptac.candidates LUAD --limit 10
 ```
 
-The command prints a report that can be saved as JSON. Its candidate rankings are the handoff to anchor safety assessment.
+The command prints a report that can be saved as JSON. Its candidate rankings are the handoff to anchor safety assessment. [Pair-generation command options](cli.md#riptac-like-pair-generation)
 
 ### Citation
 1. **Shraim et al. (2025). [ImmunoTar—integrative prioritization of cell surface targets for cancer immunotherapy](https://doi.org/10.1093/bioinformatics/btaf060).** _Bioinformatics_, 41(3), btaf060.

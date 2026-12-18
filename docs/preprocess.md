@@ -86,7 +86,7 @@ python -m tools.data_processors --stage dependency
 python -m tools.data_processors --stage features
 ```
 
-For a full build in one command, run `python -m tools.data_processors`. For a separate working directory, create it first and pass the same `--output-dir` to every stage. Run `--help` to see the input path and threshold overrides.
+For a full build in one command, run `python -m tools.data_processors`. For a separate working directory, create it first and pass the same `--output-dir` to every stage. See the [preprocessing command options](cli.md#preprocessing) for path overrides, pilot settings, and thresholds.
 
 | Stage | Required inputs from earlier stages | Main output under `data/` |
 |---|---|---|
