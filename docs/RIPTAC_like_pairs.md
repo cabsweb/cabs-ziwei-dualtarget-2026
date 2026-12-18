@@ -390,5 +390,25 @@ Complete the applicable safety assessment before searching molecular glues, PROT
 
 Passing target-level safety screening does not establish combination or compound-level safety.
 
+#### 7.5. Module inputs and outputs
+
+| Order | Function | Input | Output and next consumer |
+| --- | --- | --- | --- |
+| 1 | `tools/riptac/candidates.py` · `identify_anchors(features)` and `identify_effectors(features)` | The gene-level DataFrame from `build_protein_features()` | Independent pools with confirmed RNA specificity for anchors and confirmed DepMap dependency for effectors. The standard anchor pool uses `is_specific`. The separate BBB flag remains available for review in the gene-level features. |
+| 2 | `tools/riptac/candidates.py` · `candidate_targets(ensembl_ids, data_dir)` | Pooled Ensembl genes and the processed gene crosswalk | A dictionary mapping genes to unique UniProt accessions. The run reports how many role candidates lacked a unique accession. |
+| 3 | `tools/riptac/candidates.py` · `generate_riptac_pairs(anchors, effectors, cancer_id)` | Both pools with their protein identifiers and the resolved OncoTree code | A stream of distinct anchor–effector orientations. `pair_id` is the two sorted UniProt accessions joined by `:`. `orientation_id` contains the cancer code and ordered accessions, for example `LUAD:P12345>Q67890`. |
+| 4 | `tools/riptac/classification.py` · `classify_riptac_tier(anchor, effector)` | The two role records with their nullable specificity and dependency flags | `biological_tier` and `biological_tier_provisional`. The tier counts confirmed additional properties. A provisional tier preserves the possibility of promotion if an unknown property is confirmed later. |
+| 5 | `tools/riptac/candidates.py` · `rank_riptac_pairs(cancer, data_dir, ...)` | Resolved cancer, processor output directory, and optional thresholds and result limit | A JSON-compatible dictionary with role pool counts, the number of orientations considered, and ranked `pairs` for anchor safety assessment. Each row carries the two target records, identifiers, tier, spatial and co-expression results, and `anchor_safety_status: "not_run"`. |
+
+Ranking uses the order in section 7.3. Within a tier, a confirmed decision comes before a provisional one. Anchor specificity compares the full systemic fold change before the matched-healthy fold change, and effector strength uses median gene effect. The generator ranks spatial compatibility for the full orientation stream and evaluates co-expression for the shortlist, including every orientation tied at the shortlist boundary. That preserves the ranking order while avoiding a separate DepMap matrix read for every possible pair.
+
+Run the local screening example from the project root with the processed tables available.
+
+```sh
+python -m tools.riptac.candidates LUAD --limit 10
+```
+
+The command prints a report that can be saved as JSON. Its candidate rankings are the handoff to anchor safety assessment.
+
 ### Citation
 1. **Shraim et al. (2025). [ImmunoTar—integrative prioritization of cell surface targets for cancer immunotherapy](https://doi.org/10.1093/bioinformatics/btaf060).** _Bioinformatics_, 41(3), btaf060.

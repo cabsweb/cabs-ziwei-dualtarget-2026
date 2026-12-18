@@ -251,7 +251,7 @@ dualtarget/
       depmap.py
       hpa.py
       features.py
-    riptac/                # Planned
+    riptac/
       candidates.py
       classification.py
     spatial/
@@ -286,6 +286,9 @@ dualtarget/
     spatial/
       __init__.py
       test_spatial.py
+    riptac/
+      __init__.py
+      test_candidates.py
     fixtures/             # Planned
   tmp/
     AGENTS.md             # Local agent rules alongside temporary scripts
