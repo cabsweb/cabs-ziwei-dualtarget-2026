@@ -72,7 +72,7 @@ TCGA adjacent normal samples and GTEx healthy tissue samples should be analyzed 
 
 #### 4.2. Specificity metrics
 
-Use TPM to calculate RNA abundance and tumor coverage.
+Use TPM (transcripts per million) to calculate RNA abundance and tumor coverage.
 
 Use DESeq2-standardized counts, converted to the appropriate linear scale, to calculate between-group expression fold changes.
 
@@ -160,18 +160,11 @@ Optional CPTAC data may provide additional quantitative protein-level validation
 
 ##### External input and final output
 
-The cohort API receives a resolved `Cancer` dictionary from
-`resolve_cancer()` and uses its `cancer_id` field, for example
-`{"cancer_id": "LUAD"}`. The per-target APIs also receive a target dictionary
-from `resolve_targets()` and use its `ensembl_id` field. All three APIs receive
+The cohort API receives a resolved `Cancer` dictionary from `resolve_cancer()` and uses its `cancer_id` field, for example `{"cancer_id": "LUAD"}`. The per-target APIs also receive a target dictionary from `resolve_targets()` and use its `ensembl_id` field. All three APIs receive
 `data_dir`, the directory containing the processor outputs.
 [Cancer resolution](cancer_resolution.md) · [Target resolver format](technical_spec.md#shared-protein-identifier-resolution)
 
-`build_specificity_features(cancer, data_dir)` returns a pandas DataFrame
-with one row per processed Ensembl gene for the selected cancer. Standard
-anchor selection uses `is_specific`. Candidates with
-`is_bbb_dependent_candidate=True` are available as a separate group for review.
-A cancer with no processed Xena cohort returns an empty DataFrame.
+`build_specificity_features(cancer, data_dir)` returns a pandas DataFrame with one row per processed Ensembl gene for the selected cancer. Standard anchor selection uses `is_specific`. Candidates with `is_bbb_dependent_candidate=True` are available as a separate group for review. A cancer with no processed Xena cohort returns an empty DataFrame.
 
 ##### Data and reference inputs
 
@@ -249,7 +242,8 @@ This mock feature row shows selected fields from the cohort DataFrame.
 
 ### 5. Cancer dependency evaluation
 
-Use DepMap CRISPR gene effect data to evaluate cancer dependency.
+Use DepMap CRISPR gene effect data to evaluate cancer dependency. A **DepMap
+model** is a laboratory model, typically a cancer cell line, with a unique `ModelID`. A **CRISPR gene-effect score** estimates how knocking out a gene affects growth or survival in that model.
 
 For each gene and cancer type, calculate:
 
@@ -258,7 +252,7 @@ For each gene and cancer type, calculate:
 - Number of cancer models with available dependency measurements.
 - Common essentiality status, where available.
 
-Dependency coverage is the fraction of evaluated models satisfying the configured gene effect threshold.
+**Dependency coverage** is the fraction of models with a measured gene-effect score that meet the configured cutoff.
 
 Assign each gene a dependency property L:
 
@@ -271,6 +265,17 @@ Dependency thresholds must be specified in the screening configuration and revie
 Common essentiality is retained as supplementary evidence rather than an automatic exclusion criterion.
 
 CRISPR knockout dependency is preliminary evidence of target vulnerability rather than proof that induced sequestration will produce the same biological effect.
+
+#### 5.1. Module inputs and outputs
+
+| Function | Input | Output and next consumer |
+| --- | --- | --- |
+| `tools/specificity/depmap.py` · `load_dependency(cancer_id, data_dir, ...)` | OncoTree code, `cancer_dependency.parquet`, and thresholds from `depmap_preprocessing_audit.json` or caller overrides | DataFrame keyed by `ensembl_id` and `cancer_type` with the cohort dependency evidence and nullable decision. |
+| `tools/specificity/depmap.py` · `assess_dependency(target, cancer, data_dir, ...)` | Resolved target with an Ensembl ID and a resolved cancer | One dependency assessment dictionary. Missing target or cohort coverage returns an unknown decision with a reason. |
+| `tools/specificity/features.py` · `build_protein_features(cancer, data_dir, ...)` | Resolved cancer and the specificity, HPA, and DepMap inputs | Cohort feature DataFrame joined by Ensembl ID and cancer code. It retains genes with evidence for either role. |
+
+`dependency_status` is `dependent`, `not_dependent`, or `unknown`. The corresponding `is_dependent` field is a nullable Boolean. Each measured row retains `median_gene_effect`, `dependency_coverage`, `measured_model_count`, `selected_model_count`, and the comparison against other model gene effects. The recorded defaults require **at least three measured models, median effect at most −0.5, and at least half of measured models at or below −0.5**. Changing the effect cutoff recalculates coverage from the processed model matrix. Common essentiality remains null in the current source snapshot.
+
 ### 6. Spatial compatibility and co-expression
 
 #### 6.1. Subcellular localization
@@ -286,37 +291,42 @@ For each protein, retain:
 
 Evaluate the compatibility between the annotated compartments of two proteins.
 
-| Spatial score | Interpretation |
-|---:|---|
-| 3 | Experimental proximity or co-distribution evidence |
-| 2 | Shared specific compartment |
-| 1 | Shared broad or potentially overlapping compartment |
-| 0 | Evidence of spatial incompatibility |
-| Unknown | Insufficient localization evidence |
+| Spatial score | Interpretation                                      |
+| ------------: | --------------------------------------------------- |
+|             3 | Experimental proximity or co-distribution evidence  |
+|             2 | Exact shared specific compartment                   |
+|             1 | Shared broad or potentially overlapping compartment |
+|             0 | No observed overlap                                 |
+|       Unknown | Insufficient localization evidence                  |
 
 For the MVP, shared compartments are evaluated from HPA annotations. Higher-level experimental proximity evidence is for future development.
 
 Spatial compatibility is a ranking criterion unless an explicit exclusion rule is defined.
 
-Shared localization does not establish direct interaction or induced ternary complex formation.
+#### 6.2. Cancer cell model co-expression
 
-#### 6.2. Cancer model co-expression
+Use DepMap RNA expression data to examine protein pairs in relevant cancer cell models.
 
-Use DepMap RNA expression data to examine protein pairs in relevant cancer models.
+- **Co-expression coverage** (`coexpression_coverage`) is the fraction of models with RNA measurements for both genes in which both genes meet their expression cutoffs. A model with both measurements enters the calculation even if one gene is below its cutoff.
+- **Co-expression plus effector dependency** (`joint_coverage`) is the fraction of models with all three measurements in which both genes meet their RNA cutoffs and the effector meets its CRISPR gene-effect cutoff in the same model.
 
-Calculate the fraction of evaluated cancer models in which both genes satisfy their respective RNA expression thresholds.
-
-For RIPTAC-like pairs, additionally calculate the fraction of models satisfying:
-
-1. Anchor expression threshold.
-2. Effector expression threshold.
-3. Effector dependency threshold.
+In the LUAD screening example, **SOX4** meets the RNA specificity criteria for an anchor, **PCYT1A** meets the dependency criteria for an effector, and HPA lists both proteins in the nucleoplasm. Both genes met their RNA cutoffs in **66 of 87** models with both RNA measurements. Of the **51** models that also had a PCYT1A gene-effect score, **35** met all three cutoffs. A coverage field is null when no selected model has the measurements needed for that calculation.
 
 Use these results to rank candidates and identify potential experimental models.
 
-Thresholds remain configurable.
+The default RNA cutoff is 10 TPM for each gene. The default effector cutoff comes from the DepMap preprocessing audit. All three cutoffs can be overridden.
 
 DepMap model-level co-expression does not establish single-cell co-expression.
+
+#### 6.3. Module inputs and outputs
+
+| Function                                                                                             | Input                                                                                                                      | Output and next consumer                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tools/spatial/localization.py` · `load_localization(ensembl_ids, data_dir)`                         | Stable Ensembl IDs and `protein_expression_evidence.parquet`                                                               | Dictionary keyed by Ensembl ID. Each evidence entry includes compartment, main/additional/extracellular role, reliability, GO ID if present, and source. |
+| `tools/spatial/localization.py` · `assess_spatial_codistribution(target_a, target_b, data_dir, ...)` | Two resolved targets and local HPA evidence. A caller can also supply a batch result from `load_localization()`.           | Dictionary with `spatial_score`, `spatial_match`, `shared_compartments`, `broad_compartments`, and both proteins' localization evidence.                 |
+| `tools/spatial/coexpression.py` · `assess_coexpression(anchor, effector, cancer, data_dir, ...)`     | Resolved targets in anchor–effector order, cancer, selected model IDs, and model expression and gene-effect Parquet matrices | Dictionary with coverage fractions, counts of models with the required measurements, and IDs of models meeting the cutoffs. |
+
+
 
 ### 7. RIPTAC-like pair generation
 
@@ -379,3 +389,6 @@ No additional effector safety flag or exclusion rule is introduced.
 Complete the applicable safety assessment before searching molecular glues, PROTACs and induced-proximity literature.
 
 Passing target-level safety screening does not establish combination or compound-level safety.
+
+### Citation
+1. **Shraim et al. (2025). [ImmunoTar—integrative prioritization of cell surface targets for cancer immunotherapy](https://doi.org/10.1093/bioinformatics/btaf060).** _Bioinformatics_, 41(3), btaf060.

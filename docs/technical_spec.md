@@ -248,13 +248,13 @@ dualtarget/
       synergy.py
     specificity/
       xena.py
-      depmap.py           # Planned
+      depmap.py
       hpa.py
       features.py
     riptac/                # Planned
       candidates.py
       classification.py
-    spatial/               # Planned
+    spatial/
       localization.py
       coexpression.py
     safety/
@@ -279,6 +279,13 @@ dualtarget/
       test_seed.py
       test_synlethdb.py
       test_synergy.py
+    specificity/
+      __init__.py
+      test_specificity.py
+      test_dependency.py
+    spatial/
+      __init__.py
+      test_spatial.py
     fixtures/             # Planned
   tmp/
     AGENTS.md             # Local agent rules alongside temporary scripts

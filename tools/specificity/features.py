@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .depmap import load_dependency
 from .hpa import load_protein_expression
 from .xena import load_specificity
 
@@ -51,6 +52,44 @@ def build_specificity_features(cancer, data_dir, *, thresholds=None,
         ),
         hpa_evidence=[protein.get(gene) for gene in frame["ensembl_id"]],
     )
+
+
+def build_protein_features(cancer, data_dir, *, specificity_thresholds=None,
+                           dependency_thresholds=None, min_hpa_samples=3):
+    """Join cohort RNA specificity with DepMap dependency for both roles.
+
+    Parameters
+    ----------
+    cancer : dict
+        Cancer record returned by resolve_cancer().
+    data_dir : path-like
+        Directory containing the processed Xena, HPA and DepMap tables.
+    specificity_thresholds, dependency_thresholds : dict or None
+        Overrides passed to build_specificity_features() and load_dependency().
+    min_hpa_samples : int
+        Minimum HPA evidence count passed to build_specificity_features().
+
+    Returns
+    -------
+    pandas.DataFrame
+        Example row: {"ensembl_id": "ENSG00000000001", "cancer_type": "LUAD",
+        "is_specific": True, "is_dependent": None}.
+    """
+    specificity = build_specificity_features(
+        cancer, data_dir, thresholds=specificity_thresholds,
+        min_hpa_samples=min_hpa_samples,
+    )
+    dependency = load_dependency(
+        cancer["cancer_id"], data_dir, thresholds=dependency_thresholds
+    )
+    # An outer join preserves genes with evidence for only one role.
+    result = specificity.merge(
+        dependency, on=["ensembl_id", "cancer_type"], how="outer",
+        validate="one_to_one",
+    )
+    for status in ("specificity_status", "specificity_tier", "dependency_status"):
+        result[status] = result[status].fillna("unknown")
+    return result
 
 
 def main():
