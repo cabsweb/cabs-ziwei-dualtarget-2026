@@ -22,10 +22,16 @@ nothing, which reads as "this protein has no data" when it means "you asked with
 wrong key". `resolve_gene` therefore returns the UniProt accession, which is what those
 panels can actually be matched on.
 """
+import re
+
 import requests
 
 UNIPROT = "https://rest.uniprot.org/uniprotkb/search"
 OT_GQL = "https://api.platform.opentargets.org/api/v4/graphql"
+_UNIPROT_ACCESSION = re.compile(
+    r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|"
+    r"[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})"
+)
 
 _SEARCH = """
 query($q: String!, $e: [String!]) {
@@ -35,23 +41,47 @@ query($q: String!, $e: [String!]) {
 
 
 def resolve_gene(gene_symbol: str) -> dict:
-    """Resolve a human gene symbol to UniProt accession, Ensembl id and known aliases.
+    """Resolve a human protein identifier via reviewed UniProt entries.
 
-    Use this before querying any resource keyed on something other than the gene symbol.
-    Returns accession (the key pQTL panels can be matched on), ensembl_id, and the alias
-    list to use for literature search.
+    Parameters
+    ----------
+    gene_symbol : str
+        Gene symbol, alias, or UniProt accession supplied by the caller.
+        The pair-evidence stage passes source symbols via resolve_targets().
+
+    Returns
+    -------
+    dict
+        Protein identifiers and aliases on success, or lookup diagnostics.
+
+    Examples
+    --------
+    Example resolved record with placeholder fields abbreviated::
+
+        {
+            "query": "GENE_ALIAS1",
+            "found": True,
+            "gene_symbol": "GENE_ID1",
+            "uniprot_id": "UNIPROT_ID1",
+            "ensembl_id": "ENSEMBL_ID1",
+            "aliases": ["GENE_ALIAS1", "GENE_ID1"],
+        }
     """
     out = {"query": gene_symbol, "found": False}
     gene_symbol = gene_symbol.strip()
     if not gene_symbol or not all(c.isalnum() or c in "._-" for c in gene_symbol):
         return {**out, "error": "Expected a gene symbol, alias or accession."}
 
+    # UniProt validates every accession clause, even inside an OR query.
+    # Only add that clause for identifiers that have a valid accession form.
+    identifier_query = f"gene_exact:{gene_symbol}"
+    accession = gene_symbol.upper()
+    if _UNIPROT_ACCESSION.fullmatch(accession):
+        identifier_query = f"({identifier_query} OR accession:{accession})"
+
     try:
         r = requests.get(UNIPROT, params={
-            "query": (
-                f"(gene_exact:{gene_symbol} OR accession:{gene_symbol}) "
-                "AND organism_id:9606 AND reviewed:true"
-            ),
+            "query": f"{identifier_query} AND organism_id:9606 AND reviewed:true",
             "format": "json", "size": 100,
             "fields": "accession,gene_names,protein_name,xref_hgnc,xref_ensembl",
         }, timeout=30)

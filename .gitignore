@@ -1,2 +1,10 @@
 /tmp/
 /data/raw
+/data/*.parquet
+/data/*_audit*.json
+/data/input_inventory.json
+/data/cancer_cohort_mapping.json
+/data/gene_crosswalk*.jsonl
+.codex
+.spyproject
+*__pycache__
