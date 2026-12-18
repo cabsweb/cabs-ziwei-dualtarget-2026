@@ -19,10 +19,11 @@ These records are Python dictionaries unless the table specifies another type. N
 | Seed | A `tuple[str, str]` containing `(gene_symbol, disease_id)`. The default seed provider uses the Open Targets disease ID. |
 | `SourceReport` | `status` is `ok`, `empty`, `no_coverage`, or `error`. Also contains `record_count: int`, nullable `message: str`, and `unmatched_cell_lines: list[str]`. An error may accompany partial SynLethDB results. |
 | `SourceResult` | `records: list[EvidenceRecord]` and `report: SourceReport`. |
-| `SourceReference` | `source_database: str` and nullable string fields `source_version`, `source_record_id`, `pmid_doi`, `seed_gene`, and `seed_disease_id`. |
-| `EvidenceRecord` | `gene_a`, `gene_b`, `evidence_type`, and `cancer_match` are strings. Nullable strings are `reported_cancer`, `cell_line`, `depmap_id`, and `score_method`. Nullable floats are `synergy_score`, `confidence_score`, `p_value`, and `fdr`. Also contains `references: list[SourceReference]` and may include an explicit `experiment_id: str` for merging. |
+| `SourceReference` | `source_database: str` and nullable string fields `source_version`, `source_record_id`, `pmid_doi`, `seed_gene`, and `seed_disease_id`. SynLethDB references can also carry `partner_gene: str` or null. |
+| `EvidenceRecord` | `gene_a`, `gene_b`, `evidence_type`, and `cancer_match` are strings. Nullable strings are `reported_cancer`, `cell_line`, `depmap_id`, and `score_method`. Nullable floats are `synergy_score`, `confidence_score`, `p_value`, and `fdr`. Also contains `references: list[SourceReference]` and may include `experiment_id: str`, `evidence_sources: list[str]`, or `cell_lines: list[dict]` with the original label, nullable DepMap ID, and nullable OncoTree code for each line. |
 | Target resolution | The [shared protein resolver record](#shared-protein-identifier-resolution). Resolved records use `uniprot_id` and nullable `hgnc_id` and `ensembl_id`. |
 | `TargetPair` | `pair_id: str` joins the two sorted UniProt accessions with `:`. Also contains `cancer_id: str`, resolved target dictionaries `target_a` and `target_b`, and `evidence: list[EvidenceRecord]`. |
+| Ranked SL pair | Extends `TargetPair` with `cancer_context` containing `tier`, `cell_line_status`, `matched_evidence`, `partner_associations`, and nullable `best_partner_association_score`. When expression assessment is enabled, `expression_specificity` contains both target assessments and nullable `both_targets_specific`. |
 | `UnresolvedPair` | `gene_a: str`, `gene_b: str`, `evidence: list[EvidenceRecord]`, `target_resolutions: dict[str, dict]` keyed by original source symbol, and `reason` (`unresolved_target` or `same_protein`). |
 
 The OncoTree `cancer_id` scopes the search. The Open Targets `seed_disease_id` records where a seed came from. The evidence field `reported_cancer` preserves the source's own cancer annotation. The current adapters emit `direct` or `indirect` for `cancer_match`. The broader evidence contract also allows `unknown`.
@@ -65,7 +66,12 @@ The unordered `pair_id` joins the two sorted UniProt protein accessions with `:`
 | `resolve_targets(identifiers)` | Iterable of gene symbols, aliases, or UniProt accessions | List of resolver dictionaries in the original input order. |
 | `resolve_evidence_targets(evidence_records)` | Combined `list[EvidenceRecord]` from both adapters | `dict[str, dict]` mapping original source symbols to resolver records, including failures. |
 | `merge_synergy(cancer_id, evidence_records, resolved_targets)` | OncoTree code, combined evidence, and the symbol-keyed resolver mapping | Tuple of `list[TargetPair]` and `list[UnresolvedPair]`. |
-| `rank_sl_pairs(cancer, cell_models, pairs)` | Resolved cancer, DepMap models, and resolved SL pairs | Ranked pairs with a cancer-context assessment and cached Open Targets partner association fallback. |
+| `load_disease_associations(disease_id)` | Open Targets disease ID from seed provenance | Positive direct association scores indexed by Ensembl gene ID and case-folded approved symbol, or null if the disease is unavailable. |
+| `rank_sl_pairs(cancer, cell_models, pairs, *, association_lookup=None, data_dir=None)` | Resolved cancer, DepMap models, merged SL pairs, optional Open Targets lookup override, and optional Xena processor output directory | Ranked SL pairs with cancer-context assessments and, when requested, tumor-to-normal expression assessments. |
+
+SynLethDB partner responses provide reported cell lines and evidence source labels. The adapter retains the source annotations and references and maps uniquely identified cells to DepMap models. The ranker checks those models against the query cancer and its OncoTree descendants. Its tiers, in priority order, are matched experimental, matched computational, other matched evidence, positive direct Open Targets partner association, and no positive partner association established. The fallback runs only for pairs without a matched model and caches each disease lookup for the ranking call. Missing or failed lookups retain the pair and preserve the available status information. [SL evidence and ranking](SL_pair.md#cancer-context-ranking)
+
+With `data_dir`, the ranker loads the query cancer's classified Xena cohort once and assesses both targets by Ensembl ID. Within each cancer-context tier, pairs with `both_targets_specific=True` come first. A measured failure for either target yields `False`. An unresolved decision yields null. The highest partner association score and then pair ID break remaining ties. Without `data_dir`, the ranker sorts by cancer-context tier, partner score, and pair ID. [Expression handoff](SL_pair.md#tumor-to-normal-expression-within-each-tier)
 
 The planned `search_target_pairs(cancer_query)` orchestration function will assemble `query`, `resolution`, `cell_models`, `pairs`, `unresolved_pairs`, and `sources`. The `sources` mapping will use `depmap`, `crispr`, and `synlethdb` keys. Its reports may also use `not_run` for sources that were skipped. See the [cancer-resolution guide](cancer_resolution.md) and [pair-evidence guide](SL_pair.md).
 
@@ -97,14 +103,13 @@ The ranked report includes pool sizes, the count of orientations considered, and
 | classify_candidates           | Pair evidence                               | Categories A–G (see workflow.md)                                                |
 | rank_pairs                    | Eligible candidates and evidence            | Ranked research opportunities                                                   |
 | run_screen                    | Cancer query                                | Final report with source references                                             |
-| classify_sl_specificity       | TargetPair, specificity results             | SL pair specificity tier                                                        |
 | screen_sl_safety              | Pair, target safety and biological evidence | Pair safety decision, flags and exclusion reasons                               |
 | screen_riptac_safety          | RIPTAC orientation, anchor safety evidence  | Orientation-specific safety decision                                            |
 | merge_candidate_pairs         | Eligible SL pairs and RIPTAC orientations   | Unified downstream candidates                                                   |
 
 Execution order:
 
-- SL pathway: existing cancer resolution and pair evidence pipeline → SL cancer-context ranking → expression specificity assessment → target safety assessment → pair safety decision → spatial co-distribution.
+- SL pathway flow goes from cancer resolution through evidence retrieval and pair merging to cancer-context ranking, with optional tumor-to-normal expression priority within each tier. Ranked pairs feed target safety, the planned pair safety decision, and spatial co-distribution.
 - RIPTAC-like pathway: cancer resolution → specificity and dependency assessment → anchor and effector selection → directed pair generation → ranking by tier, localization, and model expression evidence → planned anchor safety assessment.
 - Shared downstream pathway: merge eligible candidates → degrader lookup → induced proximity, novelty and conjugation literature → classification, ranking and reporting.
 
@@ -242,9 +247,9 @@ dualtarget/
     cancer_resolution/    # OncoTree and DepMap model selection
       cancer.py
       depmap.py
-    SL_pair/        # Evidence retrieval and protein-pair merging
+    SL_pair/              # SL evidence retrieval, merging, and ranking
       crispr.py
-      cancer_context.py   # SL ranking by cancer model and partner association
+      cancer_context.py   # Cancer-context tiers and within-tier expression rank
       seed.py             # Open Targets seeds and disease associations
       synlethdb.py
       synergy.py
@@ -277,6 +282,7 @@ dualtarget/
     SL_pair/
       __init__.py
       smoke_mel_pipeline.py  # Opt-in live MEL integration tests
+      test_cancer_context.py
       test_crispr.py
       test_seed.py
       test_synlethdb.py

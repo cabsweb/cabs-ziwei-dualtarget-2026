@@ -1,6 +1,7 @@
 """Rank merged synthetic lethality pairs by evidence in the queried cancer."""
 
 from collections.abc import Callable
+from pathlib import Path
 
 import requests
 
@@ -127,6 +128,7 @@ def rank_sl_pairs(
     pairs: list[dict],
     *,
     association_lookup: Callable[[str], dict | None] | None = None,
+    data_dir: str | Path | None = None,
 ) -> list[dict]:
     """Annotate and rank pairs from merge_synergy without mutating inputs.
 
@@ -143,11 +145,15 @@ def rank_sl_pairs(
         Replacement for load_disease_associations(). Takes a disease ID
         and returns positive direct scores keyed by Ensembl ID and
         case-folded approved symbol, or None if the disease is unavailable.
+    data_dir : str or pathlib.Path, optional
+        Output directory of tools.data_processors. When supplied, assess
+        both targets using the processed Xena cohort for the query cancer.
 
     Returns
     -------
     list of dict
-        Pairs ordered by cancer-context tier, partner score, and pair ID.
+        Pairs ordered by cancer-context tier, confirmed specificity of
+        both targets when assessed, partner score, and pair ID.
 
     Examples
     --------
@@ -169,6 +175,15 @@ def rank_sl_pairs(
             },
         }]
     """
+    # Load the expression cohort once for all pairs in the ranking.
+    cohort = None
+    if data_dir is not None and pairs:
+        from ..specificity.xena import assess_specificity, load_specificity
+
+        cohort = load_specificity(cancer["cancer_id"], data_dir).set_index(
+            "ensembl_id", drop=False
+        )
+
     # Include the selected cancer and all of its OncoTree descendants.
     scope = {cancer["cancer_id"], *cancer.get("descendant_codes", [])}
     scoped_ids = {
@@ -187,6 +202,9 @@ def rank_sl_pairs(
         matches = []
         reported_lines = False
         for index, record in enumerate(pair["evidence"]):
+            # Keep the evidence index for matches. Any reported label or
+            # model ID sets this flag for the rest of the pair's records.
+            # This distinguishes unmatched models from unavailable labels.
             reported_lines |= bool(
                 record.get("cell_line")
                 or record.get("cell_lines")
@@ -255,7 +273,7 @@ def rank_sl_pairs(
             )
             tier = 4 if best_score is not None else 5
 
-        ranked.append({**pair, "cancer_context": {
+        result = {**pair, "cancer_context": {
             "tier": tier,
             "cell_line_status": (
                 "matched" if matches
@@ -264,10 +282,41 @@ def rank_sl_pairs(
             "matched_evidence": matches,
             "partner_associations": associations,
             "best_partner_association_score": best_score,
-        }})
+        }}
+        if cohort is not None:
+            # Keep both assessments and promote only confirmed pairs.
+            expression_a = assess_specificity(
+                pair["target_a"], cancer, data_dir, cohort=cohort
+            )
+            expression_b = assess_specificity(
+                pair["target_b"], cancer, data_dir, cohort=cohort
+            )
+            decisions = (
+                expression_a["is_specific"], expression_b["is_specific"],
+            )
+            both_specific = None
+            if False in decisions:
+                both_specific = False
+            elif decisions == (True, True):
+                both_specific = True
+            result["expression_specificity"] = {
+                "target_a": expression_a,
+                "target_b": expression_b,
+                "both_targets_specific": both_specific,
+            }
 
+        ranked.append(result)
+
+    # Python compares tuple keys from left to right, with lower values first.
     return sorted(ranked, key=lambda pair: (
         pair["cancer_context"]["tier"],
+        # Within a tier, confirmed pairs get False and sort before True.
+        # When expression is disabled, this key is False for every pair.
+        (
+            cohort is not None
+            and not pair["expression_specificity"]["both_targets_specific"]
+        ),
+        # Negate the score so higher scores come first. Pair ID breaks ties.
         -(pair["cancer_context"]["best_partner_association_score"] or 0),
         pair["pair_id"],
     ))

@@ -17,11 +17,11 @@ flowchart TD
     C --> E[Assess SL evidence]
     D --> F[Generate anchor–effector orientations]
 
-    E --> G[Rank SL pairs by cancer context]
+    E --> GX[Assess tumor-to-normal expression for both SL targets]
+    GX --> G[Rank SL pairs by cancer context and within-tier expression]
     F --> H[Rank by gene and paired-model evidence]
 
-    G --> GX[Assess tumor-to-normal expression for both SL targets]
-    GX --> I[SL safety assessment]
+    G --> I[SL safety assessment]
     H --> J[Planned RIPTAC-like anchor safety assessment]
 
     I --> K{Both targets pass?}
@@ -69,7 +69,7 @@ Run `python -m tools.riptac.candidates LUAD --limit 10` to produce a ranked JSON
 
 ### Tumor-to-normal expression specificity (SL)
 
-After ranking by cancer relevance, call `assess_specificity(target, cancer, data_dir)` from `tools/specificity/xena.py` for both resolved targets using the same cancer and processed Xena data. Report both assessments. Flag the pair as meeting the expression criteria when both results are `True`, failing the criteria when either result is `False`, and unresolved when neither result is `False` and at least one is unknown. This expression assessment is supplementary to the cancer-context rank and separate from target safety. [Expression metrics and criteria](RIPTAC_like_pairs.md#4-cancer-specificity-evaluation)
+Pass the processed Xena data directory to `rank_sl_pairs(..., data_dir=data_dir)` to assess both resolved targets for the query cancer. The ranker reports both assessments and promotes pairs that meet the expression criteria for both targets within each cancer-context tier. A measured failure for either target gives a pair decision of `False`. When at least one target is unknown and neither fails, the pair decision is `None`. Both outcomes remain eligible at their evidence tier. Target safety follows ranking. [Expression metrics and criteria](RIPTAC_like_pairs.md#4-cancer-specificity-evaluation)
 
 ### Target safety (SL)
 

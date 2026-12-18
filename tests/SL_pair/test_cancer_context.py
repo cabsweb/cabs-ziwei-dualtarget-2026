@@ -3,6 +3,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
+import pandas as pd
 import requests
 
 from tools.SL_pair.cancer_context import rank_sl_pairs
@@ -13,6 +14,67 @@ from tools.SL_pair.synlethdb import search_synlethdb
 
 
 class CancerContextTests(unittest.TestCase):
+    @patch("tools.specificity.xena.load_specificity")
+    def test_both_specific_targets_boost_only_within_tier(self, load):
+        load.return_value = pd.DataFrame({
+            "ensembl_id": ["ENSG1", "ENSG2", "ENSG3"],
+            "is_specific": pd.array([True, True, False], dtype="boolean"),
+        })
+        base_evidence = {
+            "gene_a": "SEED",
+            "references": [
+                {"seed_gene": "SEED", "seed_disease_id": DISEASE_ID},
+            ],
+        }
+        pairs = [
+            {
+                "pair_id": pair_id,
+                "target_a": {"gene_symbol": "SEED", "ensembl_id": "ENSG1"},
+                "target_b": {"gene_symbol": gene, "ensembl_id": ensembl_id},
+                "evidence": [{**base_evidence, "gene_b": gene, **context}],
+            }
+            for pair_id, gene, ensembl_id, context in [
+                ("specific", "SPECIFIC", "ENSG2.1", {}),
+                ("failed", "FAILED", "ENSG3", {}),
+                ("unknown", "UNKNOWN", "ENSG4", {}),
+                ("experimental", "FAILED", "ENSG3", {
+                    "depmap_id": MODEL["depmap_id"],
+                    "evidence_type": "direct double perturbation",
+                }),
+            ]
+        ]
+        lookup = Mock(return_value={
+            "ENSG2.1": 0.2, "ENSG3": 0.7, "ENSG4": 0.8,
+        })
+        ranked = rank_sl_pairs(
+            CANCER, [MODEL], pairs, association_lookup=lookup,
+            data_dir="processed",
+        )
+        load.assert_called_once_with("MEL", "processed")
+        self.assertEqual([pair["pair_id"] for pair in ranked], [
+            "experimental", "specific", "unknown", "failed",
+        ])
+        self.assertEqual([
+            pair["expression_specificity"]["both_targets_specific"]
+            for pair in ranked
+        ], [False, True, None, False])
+        self.assertEqual(
+            ranked[2]["expression_specificity"]["target_b"]
+            ["specificity_reason"], "no_processed_evidence",
+        )
+        self.assertTrue(
+            all("expression_specificity" not in pair for pair in pairs)
+        )
+        without_expression = rank_sl_pairs(
+            CANCER, [MODEL], pairs, association_lookup=lookup,
+        )
+        self.assertEqual([pair["pair_id"] for pair in without_expression], [
+            "experimental", "unknown", "failed", "specific",
+        ])
+        self.assertTrue(all(
+            "expression_specificity" not in pair for pair in without_expression
+        ))
+
     @patch("tools.SL_pair.synlethdb._get_json")
     def test_ranks_merged_pairs_and_caches_fallback(self, get):
         get.return_value = [

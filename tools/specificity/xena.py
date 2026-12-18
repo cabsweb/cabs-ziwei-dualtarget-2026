@@ -237,7 +237,9 @@ def load_specificity(cancer_id, data_dir, *, thresholds=None, ensembl_id=None):
     return frame
 
 
-def assess_specificity(target, cancer, data_dir, *, thresholds=None):
+def assess_specificity(
+    target, cancer, data_dir, *, thresholds=None, cohort=None
+):
     """Return Xena specificity for a resolved target and cancer.
 
     Parameters
@@ -250,13 +252,23 @@ def assess_specificity(target, cancer, data_dir, *, thresholds=None):
         Processor output directory passed to load_specificity().
     thresholds : dict or None
         Optional classification overrides passed to load_specificity().
+    cohort : pandas.DataFrame or None
+        Optional output of load_specificity() for the same cancer and
+        thresholds, indexed by Ensembl gene ID with the ID column retained.
+        When supplied, use the preclassified rows for repeated assessments.
 
     Returns
     -------
     dict
-        For example, {"ensembl_id": "ENSG00000000001", "cancer_id": "LUAD",
-        "is_specific": None, "specificity_status": "unknown",
-        "specificity_reason": "no_processed_evidence"}.
+        Target identity, classification, and available expression metrics.
+
+    Examples
+    --------
+    An abbreviated assessment for a target that meets the criteria::
+
+        {"ensembl_id": "ENSG00000000001", "cancer_id": "LUAD",
+         "is_specific": True, "specificity_status": "specific",
+         "tumor_median_tpm": 24.0}
     """
     raw_id = target.get("ensembl_id")
     match = re.fullmatch(r"(ENSG[0-9]+)(?:\.[0-9]+)?", raw_id or "")
@@ -273,10 +285,13 @@ def assess_specificity(target, cancer, data_dir, *, thresholds=None):
     if not match:
         return {**assessment, "specificity_reason": "missing_ensembl_id"}
 
-    # Keep missing cancer or gene coverage distinct from a measured negative result.
-    evidence = load_specificity(
-        cancer_id, data_dir, thresholds=thresholds, ensembl_id=match[1]
-    )
+    # Reuse the classified cohort when scoring multiple targets.
+    if cohort is None:
+        evidence = load_specificity(
+            cancer_id, data_dir, thresholds=thresholds, ensembl_id=match[1]
+        )
+    else:
+        evidence = cohort.loc[cohort.index.intersection([match[1]])]
     if evidence.empty:
         return {**assessment, "specificity_reason": "no_processed_evidence"}
     record = evidence.astype(object).where(

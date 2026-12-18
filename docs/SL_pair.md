@@ -52,29 +52,21 @@ Call `tools.SL_pair.cancer_context.rank_sl_pairs(cancer, cell_models, pairs)` af
 
 The model scope includes the selected OncoTree cancer and its descendants. SynLethDB maps labels through the shared DepMap alias index and preserves labels that map ambiguously. The ranker records matched model IDs and their evidence indices. A pair with any matched model skips the Open Targets fallback. A cancer label alone still appears in the original evidence and triggers the fallback when there is no matched model.
 
-The fallback uses the partner and Open Targets disease ID from each seed reference. Reversed seed orientations can each contribute a partner association. The Open Targets reader pages through positive direct disease associations and caches the result per disease for the ranking call, including lookup failures. Matching prefers the resolved Ensembl ID and uses the approved symbol when that ID is unavailable. Tier 4 sorts by the highest partner association score. Pair ID breaks remaining ties. Each fallback records its score and status. A missing association has a null score and remains eligible at tier 5.
+The fallback uses the partner and Open Targets disease ID from each seed reference. Reversed seed orientations can each contribute a partner association. The Open Targets reader pages through positive direct disease associations and caches the result per disease for the ranking call, including lookup failures. Matching prefers the resolved Ensembl ID and uses the approved symbol when that ID is unavailable. Within tier 4, partner association score breaks any expression ties, followed by pair ID. Each fallback records its score and status. A missing association has a null score and remains eligible at tier 5.
 
 This ranking measures how well the available SL evidence relates to the queried cancer. Tumor-to-normal expression specificity and target safety remain independent assessments. A matched cell line supports relevance to the query and cannot establish selective activity across cancers.
 
-### Tumor-to-normal expression handoff
+### Tumor-to-normal expression within each tier
 
-Use the resolved target records on each ranked pair with the existing Xena specificity API.
+Pass the processor output directory to enable tumor-to-normal expression ranking. The ranker loads the query cancer's Xena cohort once and assesses both resolved targets using the existing expression criteria.
 
 ```python
-from tools.specificity.xena import assess_specificity
+from tools.SL_pair.cancer_context import rank_sl_pairs
 
-expression_a = assess_specificity(pair["target_a"], cancer, data_dir)
-expression_b = assess_specificity(pair["target_b"], cancer, data_dir)
-decisions = (expression_a["is_specific"], expression_b["is_specific"])
-if any(decision is False for decision in decisions):
-    both_targets_specific = False
-elif all(decision is True for decision in decisions):
-    both_targets_specific = True
-else:
-    both_targets_specific = None
+ranked_pairs = rank_sl_pairs(cancer, cell_models, pairs, data_dir=data_dir)
 ```
 
-Report both target assessments and the nullable pair decision alongside the cancer-context rank. Use the same resolved cancer and processed data directory for both calls. This annotation is part of the planned pipeline handoff before target safety. [Workflow](workflow.md#tumor-to-normal-expression-specificity-sl)
+Each pair includes `expression_specificity.target_a`, `expression_specificity.target_b`, and `expression_specificity.both_targets_specific`. The pair decision is `True` if both targets meet the criteria, `False` if either has a measured failure, and `None` if the available evidence leaves the decision unknown. Within each cancer-context tier, pairs with a `True` decision come first, followed by the existing partner-score and pair-ID ordering. Omitting `data_dir` uses the cancer-context ranking alone. [Workflow](workflow.md#tumor-to-normal-expression-specificity-sl)
 
 ### Record formats
 
