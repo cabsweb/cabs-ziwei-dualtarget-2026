@@ -35,7 +35,7 @@ A genetic red flag requires a harmful loss-of-function association, a p-value be
 - `findings` contains source records. `evidence` contains claims and references with source, query, retrieval time, and release where available. Curated literature cites its PMID and marks records with contradictory evidence as `conflicting`.
 - The adapter reports `Concern identified` when a red flag fires or a component loses points. It reports `Insufficient evidence` when evidence is incomplete and no concern is identified. `No concern identified` means all four components were assessed without triggering the draft concern criteria.
 - An empty database result may reflect limited coverage. Source failures appear in caveats, and the result can retain findings and flags from other sources. Source records preserve the language and values supplied by the underlying dataset.
-- The single-target adapter returns null for `safety_score` and `exclusion_reason`. The SL screen records the exclusion reason on the pair.
+- The target adapter converts the sum of component points to a 0–10 score using `10 × earned points / 17`, rounded to two decimals. The 17-point maximum combines 8 phenome-wide points and 3 points for each other component. A target score is null when any component is unscored or has a non-`ok` status.
 
 ### Expected output structure
 
@@ -55,7 +55,8 @@ A genetic red flag requires a harmful loss-of-function association, a p-value be
 | `findings` | Object containing `burden_associations`, `manual_genetic`, and `mouse_phenotypes` arrays and `constraint` and `expression` objects. |
 | `evidence` | Array of objects containing `id`, `claim`, `value`, `unit`, `direction`, `counts_toward`, and `source`. The source object contains `database`, `version`, `url`, `query`, and `retrieved_at`. Curated literature also has `strength`. |
 | `caveats` | Array of strings describing assumptions, gaps, and source failures. |
-| `safety_score`, `exclusion_reason` | Both currently null. |
+| `safety_score` | The normalized target score from 0 to 10, or null for incomplete scoring evidence. Higher values indicate fewer concerns under the draft component rules. |
+| `exclusion_reason` | Null at the target level. The SL screen records a reason at the pair level. |
 
 When validation or assembly fails before components are assembled, `a3_items` and `rule_basis` may be absent. The adapter still returns `findings: {}` and `red_flags: []`. The JSON CLI emits the runner result before the adapter adds `target_id`, `safety_status`, `safety_score`, and `exclusion_reason`.
 
@@ -73,9 +74,9 @@ screened = screen_sl_safety(ranked_pairs, disease={"id": "MONDO_0005105"})
 | --- | --- |
 | `eligible_pairs` | Pairs for which neither target returned a red flag, including pairs with incomplete evidence or component concerns. |
 | `excluded_pairs` | Pairs for which at least one target returned a red flag, including assessments that also report a source error. |
-| `pair["safety"]` | The full `target_a` and `target_b` assessments, `red_flags` with the target slot and UniProt accession alongside each reason and evidence ID, and `exclusion_reason` equal to `target_red_flag` for excluded pairs or null for eligible pairs. |
+| `pair["safety"]` | The full `target_a` and `target_b` assessments, pair `safety_score`, `red_flags` with the target slot and UniProt accession alongside each reason and evidence ID, and `exclusion_reason` equal to `target_red_flag` for excluded pairs or null for eligible pairs. |
 
-Keep excluded pairs for reporting and pass eligible pairs to the planned degrader lookup. Eligibility means the current rule found no exclusion trigger. Target-level status and source caveats communicate evidence limitations.
+The pair score is the lower of the two target scores. It is null when either target score is unavailable. The score is available for downstream ranking, and the screen preserves input order. Keep excluded pairs for reporting and pass eligible pairs to the planned degrader lookup. Eligibility means the current rule found no exclusion trigger. Target-level status and source caveats communicate evidence limitations.
 
 ## Regression cases from the original handoff
 

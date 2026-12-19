@@ -20,7 +20,8 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
     dict
         Annotated `eligible_pairs` and `excluded_pairs` in input order
         within each list. Each pair contains a `safety` record with both
-        target assessments, attributed flags, and an exclusion reason.
+        target assessments, the lower target score when both are scored,
+        attributed flags, and an exclusion reason.
 
     Examples
     --------
@@ -34,6 +35,7 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
                     "evidence_ids": ["burden-1"],
                 }]},
                 "target_b": {"target_id": "Q67890", "red_flags": []},
+                "safety_score": None,
                 "red_flags": [{
                     "target": "target_a", "target_id": "P12345",
                     "reason": "Harmful loss-of-function association.",
@@ -63,9 +65,13 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
                 for flag in assessment["red_flags"]
             )
 
-        # Component concerns and missing data remain visible in the results.
+        # Use the lower score so one target cannot offset the other's risk.
+        scores = [assessment.get("safety_score")
+                  for assessment in assessments.values()]
+        pair_score = min(scores) if None not in scores else None
         safety = {
             **assessments,
+            "safety_score": pair_score,
             "red_flags": flags,
             "exclusion_reason": "target_red_flag" if flags else None,
         }

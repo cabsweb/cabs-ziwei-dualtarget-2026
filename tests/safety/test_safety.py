@@ -57,10 +57,11 @@ class SLSafetyTests(unittest.TestCase):
         ])
         self.assertEqual(eligible[0]["safety"], {
             "target_a": results["B"], "target_b": results["C"],
-            "red_flags": [], "exclusion_reason": None,
+            "safety_score": None, "red_flags": [], "exclusion_reason": None,
         })
         self.assertEqual(excluded[2]["safety"], {
             "target_a": results["A"], "target_b": results["D"],
+            "safety_score": None,
             "red_flags": [
                 {**flag, "target": "target_a", "target_id": "A"},
                 {**flag, "target": "target_b", "target_id": "D"},
@@ -98,7 +99,40 @@ class SLSafetyTests(unittest.TestCase):
             safety["target_b"]["safety_status"], "Insufficient evidence"
         )
         self.assertEqual(safety["target_b"]["caveats"], ["Source unavailable"])
+        self.assertIsNone(safety["target_a"]["safety_score"])
+        self.assertIsNone(safety["target_b"]["safety_score"])
+        self.assertIsNone(safety["safety_score"])
         self.assertIsNone(safety["exclusion_reason"])
+
+    @patch("tools.adapters.safety.run")
+    def test_pair_uses_lower_normalized_target_score(self, run):
+        run.side_effect = [
+            {
+                "status": "ok",
+                "a3_items": {
+                    name: {"status": "ok", "points": value}
+                    for name, value in zip(
+                        ("phewas", "lof", "expression", "knockout"), points
+                    )
+                },
+            }
+            for points in [(8, 3, 3, 3), (0, 3, 3, 3)]
+        ]
+        pair = {
+            "pair_id": "P12345:Q67890",
+            "target_a": {"uniprot_id": "P12345", "gene_symbol": "GENE1"},
+            "target_b": {"uniprot_id": "Q67890", "gene_symbol": "GENE2"},
+        }
+
+        screened = screen_sl_safety([pair])
+
+        self.assertEqual(screened["excluded_pairs"], [])
+        eligible, = screened["eligible_pairs"]
+        safety = eligible["safety"]
+        self.assertEqual(safety["target_a"]["safety_score"], 10.0)
+        self.assertEqual(safety["target_b"]["safety_score"], 5.29)
+        self.assertEqual(safety["safety_score"], 5.29)
+        self.assertEqual(safety["target_b"]["a3_items"]["phewas"]["points"], 0)
 
     @patch("tools.safety.screen.assess_target_safety")
     def test_empty_input_skips_assessment(self, assess):

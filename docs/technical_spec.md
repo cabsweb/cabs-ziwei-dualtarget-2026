@@ -77,7 +77,7 @@ The planned `search_target_pairs(cancer_query)` orchestration function will asse
 
 ### Implemented SL safety screen
 
-`tools.safety.screen.screen_sl_safety(pairs, disease=None)` receives ranked SL pairs and an optional disease record. It evaluates both targets with `assess_target_safety()` and reuses each UniProt accession's assessment for that call. It returns `eligible_pairs` and `excluded_pairs` in input order within each list. Each pair retains its original evidence and a `safety` record with both assessments, target-attributed red flags, and a nullable exclusion reason. Only a returned genetic red flag on either target excludes the pair. [SL safety screen contract](safety_checker.md#sl-pair-safety-screen)
+`tools.safety.screen.screen_sl_safety(pairs, disease=None)` receives ranked SL pairs and an optional disease record. It evaluates both targets with `assess_target_safety()` and reuses each UniProt accession's assessment for that call. It returns `eligible_pairs` and `excluded_pairs` in input order within each list. Each pair retains its original evidence and a `safety` record with both assessments, the nullable 0–10 pair score, target-attributed red flags, and a nullable exclusion reason. Only a returned genetic red flag on either target excludes the pair. [SL safety screen contract](safety_checker.md#sl-pair-safety-screen)
 
 ### Implemented RIPTAC-like functions
 
@@ -126,7 +126,7 @@ The downstream workflow places safety assessment before degrader lookup in both 
 | confidence_score       | Credibility of evidence; not necessarily synergy strength                                                                                                |
 | evidence_type          | Direct double perturbation, inferred dependency, pharmacological synergy, prediction                                                                     |
 | cancer_match           | Direct, indirect, unknown                                                                                                                                |
-| safety_score           | Aggregate target safety score reserved for future validation and currently null                                                                          |
+| safety_score           | Target component total normalized from 17 to 10. The SL pair score is the lower target score. Incomplete scoring evidence yields null. |
 | red_flags              | Harmful genetic associations meeting the lethal-phenotype and significance criteria                                                                      |
 | safety_status          | Concern identified, no concern identified, insufficient evidence                                                                                         |
 | coverage               | Both, one, neither, unknown                                                                                                                              |

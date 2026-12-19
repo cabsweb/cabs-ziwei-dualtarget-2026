@@ -77,6 +77,8 @@ Pass ranked SL pairs to `screen_sl_safety(pairs, disease=None)` before degrader 
 
 Exclude the pair if either target has a genetic red flag. Other concerns, missing evidence, and source errors remain visible in the assessments and do not trigger exclusion on their own. The planned degrader lookup consumes `eligible_pairs`. Keep `excluded_pairs` and their flag evidence for reporting. [Safety checker guide](safety_checker.md#sl-pair-safety-screen)
 
+For downstream prioritization, each target with complete component evidence receives a normalized score out of 10. The pair carries the lower target score, or null if either target has insufficient scoring evidence.
+
 ### Planned target safety (RIPTAC-like)
 
 The planned safety stage checks the anchor for each eligible orientation. A pair can advance if at least one orientation has an acceptable anchor. When evidence is insufficient for the other eligible anchor, the report retains that uncertainty.

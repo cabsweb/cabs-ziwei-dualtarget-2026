@@ -42,6 +42,41 @@ LETHAL_PHENOTYPES = {
     "EFO_0004278": "sudden cardiac arrest",
 }
 RED_FLAG_P = 5e-8
+
+
+def target_safety_score(items: dict) -> float | None:
+    """Normalize the four target safety components to a 0–10 scale.
+
+    Parameters
+    ----------
+    items : dict
+        The `a3_items` component results from run_for_targetcheckup.run().
+
+    Returns
+    -------
+    float or None
+        Earned points divided by maximum points, multiplied by 10 and
+        rounded to two decimals. None indicates incomplete component data.
+
+    Examples
+    --------
+    >>> target_safety_score({
+    ...     name: {"status": "ok", "points": points}
+    ...     for name, points in A3_POINTS.items()
+    ... })
+    10.0
+    """
+    # Require each component so scores share the same denominator.
+    points = []
+    for name in A3_POINTS:
+        item = items.get(name, {})
+        value = item.get("points")
+        if item.get("status") != "ok" or value is None:
+            return None
+        points.append(value)
+    return round(10 * sum(points) / sum(A3_POINTS.values()), 2)
+
+
 def _organ_name(row):
     """Return the first organ-like therapeutic area of an association.
 
