@@ -24,13 +24,13 @@ flowchart TD
     G --> I[SL safety assessment]
     H --> J[Planned RIPTAC-like anchor safety assessment]
 
-    I --> K{Both targets pass?}
+    I --> K{Either target has a red flag?}
     J --> L{Eligible anchor passes?}
 
-    K -->|No| M[Exclude from SL pathway]
+    K -->|Yes| M[Exclude from SL pathway]
     L -->|No| N[Exclude from RIPTAC-like pathway]
 
-    K -->|Yes| O[Eligible SL pairs]
+    K -->|No| O[Eligible SL pairs]
     L -->|Yes| P[Assign anchor and effector]
 
     O --> Q[Merge eligible pairs]
@@ -73,9 +73,9 @@ Pass the processed Xena data directory to `rank_sl_pairs(..., data_dir=data_dir)
 
 ### Target safety (SL)
 
-Call `assess_target_safety(target, disease=None)` for both resolved proteins before degrader lookup. The checker uses genetic loss of function as a proxy for protein degradation. It assesses phenome-wide associations using Open Targets human burden data and verified rows from `data/raw/genetic_safety_manual.csv`, loss-of-function tolerance from gnomAD, normal-tissue RNA expression from the Human Protein Atlas, and mouse knockout phenotypes from Open Targets.
+Pass ranked SL pairs to `screen_sl_safety(pairs, disease=None)` before degrader lookup. It calls the target safety checker for both proteins. The checker uses genetic loss of function as a proxy for protein degradation. It assesses phenome-wide associations using Open Targets human burden data and verified rows from `data/raw/genetic_safety_manual.csv`, loss-of-function tolerance from gnomAD, normal-tissue RNA expression from the Human Protein Atlas, and mouse knockout phenotypes from Open Targets.
 
-Report each target's component scores, findings, evidence references, screening status, and genetic red flags. Missing or failed evidence yields an unscored component. The aggregate safety score and pair-exclusion rule are pending validation. Once that rule is defined, excluded pairs will skip degrader lookup. See the [safety checker guide](safety_checker.md).
+Exclude the pair if either target has a genetic red flag. Other concerns, missing evidence, and source errors remain visible in the assessments and do not trigger exclusion on their own. The planned degrader lookup consumes `eligible_pairs`. Keep `excluded_pairs` and their flag evidence for reporting. [Safety checker guide](safety_checker.md#sl-pair-safety-screen)
 
 ### Planned target safety (RIPTAC-like)
 

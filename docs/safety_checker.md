@@ -10,6 +10,7 @@ The [standalone safety command options](cli.md#standalone-target-safety-runner) 
 | --- | --- |
 | [`tools/identifiers.py`](../tools/identifiers.py) | Resolves candidate protein identifiers through the shared UniProt resolver. |
 | [`tools/adapters/safety.py`](../tools/adapters/safety.py) | Exposes `assess_target_safety(target, disease=None)` and assigns the screening status. |
+| [`tools/safety/screen.py`](../tools/safety/screen.py) | Screens both SL targets and assigns the pair decision from their genetic red flags. |
 | [`tools/safety/run_for_targetcheckup.py`](../tools/safety/run_for_targetcheckup.py) | Retrieves evidence, loads verified manual records, calls the scoring rules, and assembles the result. Also exposes a JSON CLI via `--query` and `--out`. |
 | [`tools/safety/fetch_genetics.py`](../tools/safety/fetch_genetics.py) | Retrieves human constraint from gnomAD, tissue expression from the Human Protein Atlas (HPA), and genetic burden associations, therapeutic areas, and mouse phenotypes from Open Targets. |
 | [`tools/safety/judge.py`](../tools/safety/judge.py) | Applies the scoring and red-flag rules without network access. |
@@ -34,7 +35,7 @@ A genetic red flag requires a harmful loss-of-function association, a p-value be
 - `findings` contains source records. `evidence` contains claims and references with source, query, retrieval time, and release where available. Curated literature cites its PMID and marks records with contradictory evidence as `conflicting`.
 - The adapter reports `Concern identified` when a red flag fires or a component loses points. It reports `Insufficient evidence` when evidence is incomplete and no concern is identified. `No concern identified` means all four components were assessed without triggering the draft concern criteria.
 - An empty database result may reflect limited coverage. Source failures appear in caveats, and the result can retain findings and flags from other sources. Source records preserve the language and values supplied by the underlying dataset.
-- The aggregate `safety_score` and `exclusion_reason` remain null pending validation of ranking and pair-exclusion rules.
+- The single-target adapter returns null for `safety_score` and `exclusion_reason`. The SL screen records the exclusion reason on the pair.
 
 ### Expected output structure
 
@@ -57,6 +58,24 @@ A genetic red flag requires a harmful loss-of-function association, a p-value be
 | `safety_score`, `exclusion_reason` | Both currently null. |
 
 When validation or assembly fails before components are assembled, `a3_items` and `rule_basis` may be absent. The adapter still returns `findings: {}` and `red_flags: []`. The JSON CLI emits the runner result before the adapter adds `target_id`, `safety_status`, `safety_score`, and `exclusion_reason`.
+
+## SL pair safety screen
+
+Pass ranked, resolved SL pairs to `screen_sl_safety()`. Use the same optional disease record for both targets. The screen assesses each UniProt accession once per call and preserves the input ranking within each output list.
+
+```python
+from tools.safety.screen import screen_sl_safety
+
+screened = screen_sl_safety(ranked_pairs, disease={"id": "MONDO_0005105"})
+```
+
+| Field | Contents |
+| --- | --- |
+| `eligible_pairs` | Pairs for which neither target returned a red flag, including pairs with incomplete evidence or component concerns. |
+| `excluded_pairs` | Pairs for which at least one target returned a red flag, including assessments that also report a source error. |
+| `pair["safety"]` | The full `target_a` and `target_b` assessments, `red_flags` with the target slot and UniProt accession alongside each reason and evidence ID, and `exclusion_reason` equal to `target_red_flag` for excluded pairs or null for eligible pairs. |
+
+Keep excluded pairs for reporting and pass eligible pairs to the planned degrader lookup. Eligibility means the current rule found no exclusion trigger. Target-level status and source caveats communicate evidence limitations.
 
 ## Regression cases from the original handoff
 

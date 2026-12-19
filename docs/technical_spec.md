@@ -75,6 +75,10 @@ With `data_dir`, the ranker loads the query cancer's classified Xena cohort once
 
 The planned `search_target_pairs(cancer_query)` orchestration function will assemble `query`, `resolution`, `cell_models`, `pairs`, `unresolved_pairs`, and `sources`. The `sources` mapping will use `depmap`, `crispr`, and `synlethdb` keys. Its reports may also use `not_run` for sources that were skipped. See the [cancer-resolution guide](cancer_resolution.md) and [pair-evidence guide](SL_pair.md).
 
+### Implemented SL safety screen
+
+`tools.safety.screen.screen_sl_safety(pairs, disease=None)` receives ranked SL pairs and an optional disease record. It evaluates both targets with `assess_target_safety()` and reuses each UniProt accession's assessment for that call. It returns `eligible_pairs` and `excluded_pairs` in input order within each list. Each pair retains its original evidence and a `safety` record with both assessments, target-attributed red flags, and a nullable exclusion reason. Only a returned genetic red flag on either target excludes the pair. [SL safety screen contract](safety_checker.md#sl-pair-safety-screen)
+
 ### Implemented RIPTAC-like functions
 
 | Stage | Entry points | Data passed to the next stage |
@@ -93,7 +97,6 @@ The ranked report includes pool sizes, the count of orientations considered, and
 | search_sl_benchmark           | Cancer                                      | Supplementary labelled pairs                                                    |
 | search_paralog_benchmarks     | Cancer                                      | Supplementary genetic interaction records                                       |
 | assess_target_safety          | Target, optional disease                    | Component scores, screening status, genetic red flags and supporting evidence   |
-| filter_unsafe_pairs           | Pairs and safety results                    | Remaining pairs, excluded pairs and reasons; exclusion rule pending user review |
 | find_degraders                | Safety-screened target                      | Existing glue and PROTAC records                                                |
 | find_dual_degraders           | Safety-screened pair                        | Existing single compounds targeting both proteins                               |
 | classify_coverage             | Individual degrader results                 | Both, one, neither or unknown                                                   |
@@ -103,13 +106,12 @@ The ranked report includes pool sizes, the count of orientations considered, and
 | classify_candidates           | Pair evidence                               | Categories A–G (see workflow.md)                                                |
 | rank_pairs                    | Eligible candidates and evidence            | Ranked research opportunities                                                   |
 | run_screen                    | Cancer query                                | Final report with source references                                             |
-| screen_sl_safety              | Pair, target safety and biological evidence | Pair safety decision, flags and exclusion reasons                               |
 | screen_riptac_safety          | RIPTAC orientation, anchor safety evidence  | Orientation-specific safety decision                                            |
 | merge_candidate_pairs         | Eligible SL pairs and RIPTAC orientations   | Unified downstream candidates                                                   |
 
 Execution order:
 
-- SL pathway flow goes from cancer resolution through evidence retrieval and pair merging to cancer-context ranking, with optional tumor-to-normal expression priority within each tier. Ranked pairs feed target safety, the planned pair safety decision, and spatial co-distribution.
+- SL pathway flow goes from cancer resolution through evidence retrieval and pair merging to cancer-context ranking, with optional tumor-to-normal expression priority within each tier. Ranked pairs feed the SL safety screen. Eligible pairs can continue to planned downstream stages.
 - RIPTAC-like pathway: cancer resolution → specificity and dependency assessment → anchor and effector selection → directed pair generation → ranking by tier, localization, and model expression evidence → planned anchor safety assessment.
 - Shared downstream pathway: merge eligible candidates → degrader lookup → induced proximity, novelty and conjugation literature → classification, ranking and reporting.
 
@@ -268,6 +270,7 @@ dualtarget/
       fetch_genetics.py   # Source queries and normalization
       judge.py            # Component scoring and genetic red flags
       run_for_targetcheckup.py
+      screen.py           # SL pair red-flag exclusion
     degrader_search/      # Planned
       degraders.py
     literature/           # Planned
@@ -287,6 +290,9 @@ dualtarget/
       test_seed.py
       test_synlethdb.py
       test_synergy.py
+    safety/
+      __init__.py
+      test_safety.py
     specificity/
       __init__.py
       test_specificity.py
