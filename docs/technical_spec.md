@@ -87,8 +87,9 @@ The planned `search_target_pairs(cancer_query)` orchestration function will asse
 | Gene assessment | `assess_specificity()`, `assess_dependency()`, `assess_protein_expression()`, `build_specificity_features()`, `build_protein_features()` | Gene-level features with nullable decisions. A null decision means the required evidence was unavailable or insufficient. |
 | Candidate generation | `identify_anchors()`, `identify_effectors()`, `generate_riptac_pairs()`, `classify_riptac_tier()` | Directed records linking a tumor-specific anchor to a distinct protein with measured cancer dependency. |
 | Pair assessment and ranking | `assess_spatial_codistribution()`, `assess_coexpression()`, `rank_riptac_pairs()` | Ranked orientations with shared cell compartments and model coverage. Model coverage reports the fraction of evaluable laboratory models that meet the relevant cutoffs. The joint measure requires both RNA values and a measured effector gene effect. |
+| Anchor safety screening | `tools.safety.screen.screen_riptac_safety(orientations, disease=None)` | Eligible and excluded orientations with anchor assessments, nullable 0–10 anchor-derived safety scores, and exclusion reasons. Only anchor red flags exclude an orientation. |
 
-The ranked report includes pool sizes, the count of orientations considered, and the returned shortlist. It sets `anchor_safety_status` to `not_run`. Anchor safety integration and merging eligible orientations with the SL pathway remain planned. [Module contracts](RIPTAC_like_pairs.md#74-module-inputs-and-outputs) · [CLI](cli.md#riptac-like-pair-generation)
+The ranked report includes pool sizes, the count of orientations considered, and the returned shortlist. It sets `anchor_safety_status` to `not_run`. Pass its `pairs` list to the anchor safety screen as a separate step. Merging eligible orientations with SL pairs remains planned. [Module contracts](RIPTAC_like_pairs.md#74-module-inputs-and-outputs) · [CLI](cli.md#riptac-like-pair-generation)
 
 ### Downstream and planned functions
 
@@ -106,13 +107,12 @@ The ranked report includes pool sizes, the count of orientations considered, and
 | classify_candidates           | Pair evidence                               | Categories A–G (see workflow.md)                                                |
 | rank_pairs                    | Eligible candidates and evidence            | Ranked research opportunities                                                   |
 | run_screen                    | Cancer query                                | Final report with source references                                             |
-| screen_riptac_safety          | RIPTAC orientation, anchor safety evidence  | Orientation-specific safety decision                                            |
 | merge_candidate_pairs         | Eligible SL pairs and RIPTAC orientations   | Unified downstream candidates                                                   |
 
 Execution order:
 
 - SL pathway flow goes from cancer resolution through evidence retrieval and pair merging to cancer-context ranking, with optional tumor-to-normal expression priority within each tier. Ranked pairs feed the SL safety screen. Eligible pairs can continue to planned downstream stages.
-- RIPTAC-like pathway: cancer resolution → specificity and dependency assessment → anchor and effector selection → directed pair generation → ranking by tier, localization, and model expression evidence → planned anchor safety assessment.
+- RIPTAC-like pathway flow goes from cancer resolution through specificity and dependency assessment, role selection, directed pair generation, and orientation ranking. The shortlist feeds the anchor safety screen.
 - Shared downstream pathway: merge eligible candidates → degrader lookup → induced proximity, novelty and conjugation literature → classification, ranking and reporting.
 
 The downstream workflow places safety assessment before degrader lookup in both pathways.
@@ -270,7 +270,7 @@ dualtarget/
       fetch_genetics.py   # Source queries and normalization
       judge.py            # Component scoring and genetic red flags
       run_for_targetcheckup.py
-      screen.py           # SL pair red-flag exclusion
+      screen.py           # SL pair and RIPTAC-like anchor safety screens
     degrader_search/      # Planned
       degraders.py
     literature/           # Planned

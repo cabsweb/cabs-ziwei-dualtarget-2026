@@ -22,16 +22,16 @@ flowchart TD
     F --> H[Rank by gene and paired-model evidence]
 
     G --> I[SL safety assessment]
-    H --> J[Planned RIPTAC-like anchor safety assessment]
+    H --> J[RIPTAC-like anchor safety assessment]
 
     I --> K{Either target has a red flag?}
-    J --> L{Eligible anchor passes?}
+    J --> L{Anchor has a red flag?}
 
     K -->|Yes| M[Exclude from SL pathway]
-    L -->|No| N[Exclude from RIPTAC-like pathway]
+    L -->|Yes| N[Exclude orientation from RIPTAC-like pathway]
 
     K -->|No| O[Eligible SL pairs]
-    L -->|Yes| P[Assign anchor and effector]
+    L -->|No| P[Keep eligible anchor–effector orientation]
 
     O --> Q[Merge eligible pairs]
     P --> Q
@@ -79,9 +79,9 @@ Exclude the pair if either target has a genetic red flag. Other concerns, missin
 
 For downstream prioritization, each target with complete component evidence receives a normalized score out of 10. The pair carries the lower target score, or null if either target has insufficient scoring evidence.
 
-### Planned target safety (RIPTAC-like)
+### Anchor safety (RIPTAC-like)
 
-The planned safety stage checks the anchor for each eligible orientation. A pair can advance if at least one orientation has an acceptable anchor. When evidence is insufficient for the other eligible anchor, the report retains that uncertainty.
+Pass the ranked shortlist's `pairs` to `screen_riptac_safety()` before downstream lookup. The screen assesses the anchor in each supplied orientation and excludes that orientation only if its anchor has a genetic red flag. The same protein pair can advance through a reverse orientation if that direction was shortlisted and its anchor has no flag. The orientation carries its anchor's 0–10 safety score, or null when the anchor's evidence is incomplete. [RIPTAC-like safety screen](safety_checker.md#riptac-like-anchor-safety-screen)
 ## Proposed score system
 
 | Criterion for target pair                    | Revised weight |

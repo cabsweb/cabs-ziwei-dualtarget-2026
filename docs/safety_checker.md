@@ -10,7 +10,7 @@ The [standalone safety command options](cli.md#standalone-target-safety-runner) 
 | --- | --- |
 | [`tools/identifiers.py`](../tools/identifiers.py) | Resolves candidate protein identifiers through the shared UniProt resolver. |
 | [`tools/adapters/safety.py`](../tools/adapters/safety.py) | Exposes `assess_target_safety(target, disease=None)` and assigns the screening status. |
-| [`tools/safety/screen.py`](../tools/safety/screen.py) | Screens both SL targets and assigns the pair decision from their genetic red flags. |
+| [`tools/safety/screen.py`](../tools/safety/screen.py) | Uses genetic red flags to screen both SL targets or the anchor of each RIPTAC-like orientation. |
 | [`tools/safety/run_for_targetcheckup.py`](../tools/safety/run_for_targetcheckup.py) | Retrieves evidence, loads verified manual records, calls the scoring rules, and assembles the result. Also exposes a JSON CLI via `--query` and `--out`. |
 | [`tools/safety/fetch_genetics.py`](../tools/safety/fetch_genetics.py) | Retrieves human constraint from gnomAD, tissue expression from the Human Protein Atlas (HPA), and genetic burden associations, therapeutic areas, and mouse phenotypes from Open Targets. |
 | [`tools/safety/judge.py`](../tools/safety/judge.py) | Applies the scoring and red-flag rules without network access. |
@@ -77,6 +77,20 @@ screened = screen_sl_safety(ranked_pairs, disease={"id": "MONDO_0005105"})
 | `pair["safety"]` | The full `target_a` and `target_b` assessments, pair `safety_score`, `red_flags` with the target slot and UniProt accession alongside each reason and evidence ID, and `exclusion_reason` equal to `target_red_flag` for excluded pairs or null for eligible pairs. |
 
 The pair score is the lower of the two target scores. It is null when either target score is unavailable. The score is available for downstream ranking, and the screen preserves input order. Keep excluded pairs for reporting and pass eligible pairs to the planned degrader lookup. Eligibility means the current rule found no exclusion trigger. Target-level status and source caveats communicate evidence limitations.
+
+## RIPTAC-like anchor safety screen
+
+Pass the `pairs` list returned by `rank_riptac_pairs()` to the safety screen.
+
+```python
+from tools.safety.screen import screen_riptac_safety
+
+screened = screen_riptac_safety(ranked_report["pairs"], disease=disease)
+```
+
+The screen returns `eligible_orientations` and `excluded_orientations` in input order within each list. It assesses each anchor accession once per call and excludes an orientation when its anchor returns a red flag. Component concerns and missing evidence remain visible in eligible orientations. If both directions appear in the shortlist, each direction is assessed independently.
+
+Each result updates `anchor_safety_status` and adds a `safety` record with the complete `anchor` assessment, its nullable 0–10 `safety_score`, and `exclusion_reason` set to `anchor_red_flag` for excluded orientations or null for eligible orientations. The screen covers the supplied shortlist. A reverse orientation outside that shortlist has no safety result.
 
 ## Regression cases from the original handoff
 

@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import call, patch
 
-from tools.safety.screen import screen_sl_safety
+from tools.safety.screen import screen_riptac_safety, screen_sl_safety
 
 
 class SLSafetyTests(unittest.TestCase):
@@ -139,4 +139,76 @@ class SLSafetyTests(unittest.TestCase):
         self.assertEqual(
             screen_sl_safety([]), {"eligible_pairs": [], "excluded_pairs": []}
         )
+        assess.assert_not_called()
+
+
+class RiptacSafetyTests(unittest.TestCase):
+    """Verify that the gate follows the anchor of each orientation."""
+
+    @patch("tools.safety.screen.assess_target_safety")
+    def test_reverse_orientation_is_decided_by_its_own_anchor(self, assess):
+        flag = {"reason": "Lethal phenotype", "evidence_ids": ["burden-1"]}
+        results = {
+            "A": {"safety_status": "Concern identified", "safety_score": 2.0,
+                  "red_flags": [flag]},
+            "B": {"safety_status": "Concern identified", "safety_score": 7.0,
+                  "red_flags": []},
+            "C": {"safety_status": "Insufficient evidence",
+                  "safety_score": None, "red_flags": []},
+        }
+        targets = {
+            accession: {"uniprot_id": accession} for accession in "ABCD"
+        }
+        orientations = [
+            {
+                "pair_id": ":".join(sorted((anchor, effector))),
+                "orientation_id": f"LUAD:{anchor}>{effector}",
+                "anchor_id": anchor,
+                "anchor": targets[anchor],
+                "effector": targets[effector],
+                "anchor_safety_status": "not_run",
+            }
+            for anchor, effector in [("A", "B"), ("B", "A"), ("A", "D"),
+                                     ("C", "D"), ("B", "D")]
+        ]
+        assess.side_effect = lambda target, disease: results[
+            target["uniprot_id"]
+        ]
+        disease = {"id": "EFO_0000571"}
+
+        screened = screen_riptac_safety(orientations, disease=disease)
+
+        self.assertEqual(assess.call_args_list, [
+            call(targets[accession], disease=disease) for accession in "ABC"
+        ])
+        eligible = screened["eligible_orientations"]
+        excluded = screened["excluded_orientations"]
+        self.assertEqual([row["orientation_id"] for row in eligible], [
+            "LUAD:B>A", "LUAD:C>D", "LUAD:B>D",
+        ])
+        self.assertEqual([row["orientation_id"] for row in excluded], [
+            "LUAD:A>B", "LUAD:A>D",
+        ])
+        self.assertEqual(eligible[0]["pair_id"], excluded[0]["pair_id"])
+        self.assertEqual(eligible[0]["safety"], {
+            "anchor": results["B"], "safety_score": 7.0,
+            "exclusion_reason": None,
+        })
+        self.assertEqual(excluded[0]["safety"], {
+            "anchor": results["A"], "safety_score": 2.0,
+            "exclusion_reason": "anchor_red_flag",
+        })
+        self.assertIsNone(eligible[1]["safety"]["safety_score"])
+        self.assertEqual(
+            eligible[1]["anchor_safety_status"], "Insufficient evidence"
+        )
+        self.assertTrue(all(
+            row["anchor_safety_status"] == "not_run" for row in orientations
+        ))
+
+    @patch("tools.safety.screen.assess_target_safety")
+    def test_empty_shortlist_skips_assessment(self, assess):
+        self.assertEqual(screen_riptac_safety([]), {
+            "eligible_orientations": [], "excluded_orientations": [],
+        })
         assess.assert_not_called()

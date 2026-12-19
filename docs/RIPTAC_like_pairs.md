@@ -394,7 +394,7 @@ Run the local screening example from the project root with the processed tables 
 python -m tools.riptac.candidates LUAD --limit 10
 ```
 
-The command prints a report that can be saved as JSON. Its candidate rankings are the handoff to anchor safety assessment. [Pair-generation command options](cli.md#riptac-like-pair-generation)
+The command prints a report that can be saved as JSON. Pass its `pairs` list to `screen_riptac_safety()` to assess shortlisted anchors and get eligible and excluded orientations. [Pair-generation command options](cli.md#riptac-like-pair-generation) · [Anchor safety screen](safety_checker.md#riptac-like-anchor-safety-screen)
 
 ### Citation
 1. **Shraim et al. (2025). [ImmunoTar—integrative prioritization of cell surface targets for cancer immunotherapy](https://doi.org/10.1093/bioinformatics/btaf060).** _Bioinformatics_, 41(3), btaf060.

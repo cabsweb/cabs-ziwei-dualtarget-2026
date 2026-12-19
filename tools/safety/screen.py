@@ -1,4 +1,4 @@
-"""Screen ranked synthetic lethality pairs for target safety red flags."""
+"""Screen SL pairs and RIPTAC-like orientations for safety red flags."""
 
 from ..adapters.safety import assess_target_safety
 
@@ -77,4 +77,66 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
         }
         group = "excluded_pairs" if flags else "eligible_pairs"
         result[group].append({**pair, "safety": safety})
+    return result
+
+
+def screen_riptac_safety(
+    orientations: list[dict], disease: dict | None = None
+) -> dict:
+    """Screen the anchor of each ranked RIPTAC-like orientation.
+
+    Parameters
+    ----------
+    orientations : list of dict
+        The `pairs` list returned by rank_riptac_pairs(). Orientations
+        carry an anchor target record and its UniProt accession.
+    disease : dict or None, optional
+        Disease context for assess_target_safety(). Supply an Open Targets
+        ontology ID in the `id` field when available.
+
+    Returns
+    -------
+    dict
+        Annotated `eligible_orientations` and `excluded_orientations` in
+        input order within each list. The anchor assessment determines the
+        orientation's safety score and red-flag decision.
+
+    Examples
+    --------
+    An eligible orientation with abbreviated evidence::
+
+        {"eligible_orientations": [{
+            "orientation_id": "LUAD:P12345>Q67890",
+            "anchor_safety_status": "No concern identified",
+            "safety": {
+                "anchor": {"target_id": "P12345", "red_flags": [],
+                           "safety_score": 10.0},
+                "safety_score": 10.0,
+                "exclusion_reason": None,
+            },
+        }], "excluded_orientations": []}
+    """
+    result = {"eligible_orientations": [], "excluded_orientations": []}
+    assessments_by_accession = {}
+    for orientation in orientations:
+        # Reuse the assessment when an anchor appears with many effectors.
+        accession = orientation["anchor_id"]
+        if accession not in assessments_by_accession:
+            assessments_by_accession[accession] = assess_target_safety(
+                orientation["anchor"], disease=disease
+            )
+        assessment = assessments_by_accession[accession]
+
+        # Keep the reverse orientation eligible if its own anchor has no flag.
+        flags = assessment["red_flags"]
+        group = "excluded_orientations" if flags else "eligible_orientations"
+        result[group].append({
+            **orientation,
+            "anchor_safety_status": assessment["safety_status"],
+            "safety": {
+                "anchor": assessment,
+                "safety_score": assessment["safety_score"],
+                "exclusion_reason": "anchor_red_flag" if flags else None,
+            },
+        })
     return result
