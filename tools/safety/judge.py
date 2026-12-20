@@ -97,7 +97,7 @@ def _organ_name(row):
     return None
 
 
-def item_phewas(associations, manual_rows, query_disease):
+def item_phewas(associations, manual_rows, query_disease, additional=()):
     """Score the minimal PheWAS (burden data + manual literature rows).
 
     Parameters
@@ -108,19 +108,26 @@ def item_phewas(associations, manual_rows, query_disease):
         Verified rows from ``genetic_safety_manual.csv``.
     query_disease : dict
         Query disease object; its own id is not deducted.
+    additional : iterable of dict, optional
+        Normalized records from phewas.collect_associations() with eligible
+        adverse association scores and reviewed organ mappings.
 
     Returns
     -------
     dict
         ``{status, points, evidence_ids}``. Four points are deducted per
         organ system with a "target loss raises risk" signal, floored at 0.
-        No rows at all → ``empty``.
+        Supplemental deductions scale with their evidence scores.
+
+    Examples
+    --------
+    >>> item_phewas([], [], None)
+    {'status': 'empty', 'points': None, 'evidence_ids': []}
     """
     rows = list(associations or []) + list(manual_rows or [])
-    if not rows:
-        return {"status": "empty", "points": None, "evidence_ids": []}
     disease_id = (query_disease or {}).get("id")
-    organs = set()
+    organs = {}
+    covered_phenotypes = set()
     for row in rows:
         if not _is_harmful(row):
             continue
@@ -135,10 +142,30 @@ def item_phewas(associations, manual_rows, query_disease):
             continue
         organ = _organ_name(row)
         if organ:
-            organs.add(organ)
+            organs[organ] = 1.0
+            covered_phenotypes.update(_disease_ids(row.get("disease_id")))
+
+    # Use the maximum contribution per organ across model and cohort repeats.
+    legacy_organ_keys = {
+        organ.casefold().removesuffix(" disease") for organ in organs
+    }
+    for row in additional:
+        score = (row.get("scoring") or {}).get("score", 0)
+        organ = row.get("organ")
+        phenotype_id = row.get("phenotype_id")
+        if (
+            score <= 0 or not organ or phenotype_id == disease_id
+            or phenotype_id in covered_phenotypes
+        ):
+            continue
+        key = organ.casefold().removesuffix(" disease")
+        if key not in legacy_organ_keys:
+            organs[key] = max(organs.get(key, 0), score)
+    if not rows and not organs:
+        return {"status": "empty", "points": None, "evidence_ids": []}
     points = max(
         0,
-        A3_POINTS["phewas"] - PHEWAS_DEDUCT_PER_ORGAN * len(organs),
+        A3_POINTS["phewas"] - PHEWAS_DEDUCT_PER_ORGAN * sum(organs.values()),
     )
     return {"status": "ok", "points": points, "evidence_ids": []}
 

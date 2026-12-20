@@ -3,7 +3,10 @@
 from ..adapters.safety import assess_target_safety
 
 
-def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
+def screen_sl_safety(
+    pairs: list[dict], disease: dict | None = None, *,
+    phewas: dict | None = None,
+) -> dict:
     """Assess both targets and exclude pairs with a genetic red flag.
 
     Parameters
@@ -14,6 +17,8 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
     disease : dict or None, optional
         Disease context for assess_target_safety(). Supply an Open Targets
         ontology ID in the `id` field when available.
+    phewas : dict or None, optional
+        Supplemental source configuration passed to assess_target_safety().
 
     Returns
     -------
@@ -21,7 +26,7 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
         Annotated `eligible_pairs` and `excluded_pairs` in input order
         within each list. Each pair contains a `safety` record with both
         target assessments, the lower target score when both are scored,
-        attributed flags, and an exclusion reason.
+        evidence coverage, attributed flags, and an exclusion reason.
 
     Examples
     --------
@@ -36,6 +41,7 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
                 }]},
                 "target_b": {"target_id": "Q67890", "red_flags": []},
                 "safety_score": None,
+                "evidence_status": "insufficient",
                 "red_flags": [{
                     "target": "target_a", "target_id": "P12345",
                     "reason": "Harmful loss-of-function association.",
@@ -47,6 +53,7 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
     """
     result = {"eligible_pairs": [], "excluded_pairs": []}
     assessments_by_accession = {}
+    options = {"phewas": phewas} if phewas is not None else {}
     for pair in pairs:
         assessments = {}
         flags = []
@@ -56,7 +63,7 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
             accession = target["uniprot_id"]
             if accession not in assessments_by_accession:
                 assessments_by_accession[accession] = assess_target_safety(
-                    target, disease=disease
+                    target, disease=disease, **options
                 )
             assessment = assessments_by_accession[accession]
             assessments[slot] = assessment
@@ -69,9 +76,14 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
         scores = [assessment.get("safety_score")
                   for assessment in assessments.values()]
         pair_score = min(scores) if None not in scores else None
+        sufficient = all(
+            assessment["evidence_status"] == "sufficient"
+            for assessment in assessments.values()
+        )
         safety = {
             **assessments,
             "safety_score": pair_score,
+            "evidence_status": "sufficient" if sufficient else "insufficient",
             "red_flags": flags,
             "exclusion_reason": "target_red_flag" if flags else None,
         }
@@ -81,7 +93,8 @@ def screen_sl_safety(pairs: list[dict], disease: dict | None = None) -> dict:
 
 
 def screen_riptac_safety(
-    orientations: list[dict], disease: dict | None = None
+    orientations: list[dict], disease: dict | None = None, *,
+    phewas: dict | None = None
 ) -> dict:
     """Screen the anchor of each ranked RIPTAC-like orientation.
 
@@ -93,13 +106,15 @@ def screen_riptac_safety(
     disease : dict or None, optional
         Disease context for assess_target_safety(). Supply an Open Targets
         ontology ID in the `id` field when available.
+    phewas : dict or None, optional
+        Supplemental source configuration passed to assess_target_safety().
 
     Returns
     -------
     dict
         Annotated `eligible_orientations` and `excluded_orientations` in
         input order within each list. The anchor assessment determines the
-        orientation's safety score and red-flag decision.
+        orientation's evidence coverage, safety score, and red-flag decision.
 
     Examples
     --------
@@ -112,18 +127,20 @@ def screen_riptac_safety(
                 "anchor": {"target_id": "P12345", "red_flags": [],
                            "safety_score": 10.0},
                 "safety_score": 10.0,
+                "evidence_status": "sufficient",
                 "exclusion_reason": None,
             },
         }], "excluded_orientations": []}
     """
     result = {"eligible_orientations": [], "excluded_orientations": []}
     assessments_by_accession = {}
+    options = {"phewas": phewas} if phewas is not None else {}
     for orientation in orientations:
         # Reuse the assessment when an anchor appears with many effectors.
         accession = orientation["anchor_id"]
         if accession not in assessments_by_accession:
             assessments_by_accession[accession] = assess_target_safety(
-                orientation["anchor"], disease=disease
+                orientation["anchor"], disease=disease, **options
             )
         assessment = assessments_by_accession[accession]
 
@@ -136,6 +153,7 @@ def screen_riptac_safety(
             "safety": {
                 "anchor": assessment,
                 "safety_score": assessment["safety_score"],
+                "evidence_status": assessment["evidence_status"],
                 "exclusion_reason": "anchor_red_flag" if flags else None,
             },
         })

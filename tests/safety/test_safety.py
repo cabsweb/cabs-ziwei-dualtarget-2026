@@ -13,15 +13,20 @@ class SLSafetyTests(unittest.TestCase):
     def test_only_red_flags_exclude_and_both_targets_are_assessed(self, assess):
         flag = {"reason": "Lethal phenotype", "evidence_ids": ["burden-1"]}
         results = {
-            "A": {"status": "error", "red_flags": [flag]},
+            "A": {"status": "error", "red_flags": [flag],
+                  "evidence_status": "insufficient"},
             "B": {"status": "ok", "red_flags": [], "a3_items": {
                 "lof": {"status": "ok", "points": 1},
-            }, "safety_status": "Concern identified"},
+            }, "safety_status": "Concern identified",
+                "evidence_status": "insufficient"},
             "C": {"status": "error", "red_flags": [],
-                  "safety_status": "Insufficient evidence"},
-            "D": {"status": "ok", "red_flags": [flag]},
+                  "safety_status": "Insufficient evidence",
+                  "evidence_status": "insufficient"},
+            "D": {"status": "ok", "red_flags": [flag],
+                  "evidence_status": "sufficient", "safety_score": 3.0},
             "E": {"status": "ok", "red_flags": [],
-                  "safety_status": "No concern identified"},
+                  "safety_status": "No concern identified",
+                  "evidence_status": "sufficient", "safety_score": 10.0},
         }
         targets = {
             accession: {"uniprot_id": accession} for accession in results
@@ -57,11 +62,13 @@ class SLSafetyTests(unittest.TestCase):
         ])
         self.assertEqual(eligible[0]["safety"], {
             "target_a": results["B"], "target_b": results["C"],
-            "safety_score": None, "red_flags": [], "exclusion_reason": None,
+            "safety_score": None, "evidence_status": "insufficient",
+            "red_flags": [], "exclusion_reason": None,
         })
         self.assertEqual(excluded[2]["safety"], {
             "target_a": results["A"], "target_b": results["D"],
             "safety_score": None,
+            "evidence_status": "insufficient",
             "red_flags": [
                 {**flag, "target": "target_a", "target_id": "A"},
                 {**flag, "target": "target_b", "target_id": "D"},
@@ -102,6 +109,9 @@ class SLSafetyTests(unittest.TestCase):
         self.assertIsNone(safety["target_a"]["safety_score"])
         self.assertIsNone(safety["target_b"]["safety_score"])
         self.assertIsNone(safety["safety_score"])
+        self.assertEqual(safety["target_a"]["evidence_status"], "insufficient")
+        self.assertEqual(safety["target_b"]["evidence_status"], "insufficient")
+        self.assertEqual(safety["evidence_status"], "insufficient")
         self.assertIsNone(safety["exclusion_reason"])
 
     @patch("tools.adapters.safety.run")
@@ -132,6 +142,11 @@ class SLSafetyTests(unittest.TestCase):
         self.assertEqual(safety["target_a"]["safety_score"], 10.0)
         self.assertEqual(safety["target_b"]["safety_score"], 5.29)
         self.assertEqual(safety["safety_score"], 5.29)
+        self.assertEqual(safety["evidence_status"], "sufficient")
+        self.assertEqual(safety["target_b"]["evidence_status"], "sufficient")
+        self.assertEqual(
+            safety["target_b"]["safety_status"], "Concern identified"
+        )
         self.assertEqual(safety["target_b"]["a3_items"]["phewas"]["points"], 0)
 
     @patch("tools.safety.screen.assess_target_safety")
@@ -150,10 +165,13 @@ class RiptacSafetyTests(unittest.TestCase):
         flag = {"reason": "Lethal phenotype", "evidence_ids": ["burden-1"]}
         results = {
             "A": {"safety_status": "Concern identified", "safety_score": 2.0,
+                  "evidence_status": "sufficient",
                   "red_flags": [flag]},
             "B": {"safety_status": "Concern identified", "safety_score": 7.0,
+                  "evidence_status": "sufficient",
                   "red_flags": []},
             "C": {"safety_status": "Insufficient evidence",
+                  "evidence_status": "insufficient",
                   "safety_score": None, "red_flags": []},
         }
         targets = {
@@ -192,13 +210,16 @@ class RiptacSafetyTests(unittest.TestCase):
         self.assertEqual(eligible[0]["pair_id"], excluded[0]["pair_id"])
         self.assertEqual(eligible[0]["safety"], {
             "anchor": results["B"], "safety_score": 7.0,
+            "evidence_status": "sufficient",
             "exclusion_reason": None,
         })
         self.assertEqual(excluded[0]["safety"], {
             "anchor": results["A"], "safety_score": 2.0,
+            "evidence_status": "sufficient",
             "exclusion_reason": "anchor_red_flag",
         })
         self.assertIsNone(eligible[1]["safety"]["safety_score"])
+        self.assertEqual(eligible[1]["safety"]["evidence_status"], "insufficient")
         self.assertEqual(
             eligible[1]["anchor_safety_status"], "Insufficient evidence"
         )
