@@ -1,5 +1,7 @@
 """Exercise local search with source-shaped exports and safety outputs."""
 
+import csv
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -196,3 +198,35 @@ class DegraderSearchTest(unittest.TestCase):
                 self.assertEqual(evidence["activities"], [])
         receptor = find_degraders({"uniprot_id": "Q11111"}, catalog)
         self.assertEqual(receptor["status"], "no_match")
+
+    def test_curated_dual_degrader_preserves_protein_and_assay_scope(self):
+        """Use curated evidence for both targets even without potency values."""
+        first = {"target_gene": "FIRST", "target_protein": "First variant",
+                 "activity_assay": "Immunoblot", "activity_source": "doi:first"}
+        second = {"target_gene": "SECOND", "target_protein": "Second variant",
+                  "evidence_scope": "Multiple cargos tested in separate models"}
+        path = self.raw.parent / "dual_target_degraders.csv"
+        with path.open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow([
+                "compound", "modality", "recruited_machinery", "target_1",
+                "target_2", "target_1_evidence", "target_2_evidence", "smiles",
+                "structure_source", "availability",
+            ])
+            writer.writerow([
+                "Curated compound", "PROTAC + molecular glue", "CRBN",
+                "First variant", "Second variant", json.dumps([first]),
+                json.dumps([second]), "", "https://example.com/structure",
+                "Research catalog listing",
+            ])
+        report = search_candidate_degraders([self.sl], [], raw_dir=self.raw)
+        self.assertEqual(report["sources"][path.name]["indexed_count"], 1)
+        results = report["pairs"][0]["dual_degraders"]
+        curated, = [hit for hit in results if hit["evidence_basis"] == "curated_reference"]
+        self.assertEqual(curated["evidence"]["P12345"][0]["curated_evidence"], first)
+        self.assertEqual(curated["evidence"]["Q67890"][0]["curated_evidence"], second)
+        compound = report["compounds"][curated["compound_id"]]
+        self.assertEqual(compound["modalities"], ["PROTAC", "molecular glue"])
+        self.assertIsNone(compound["SMILES"])
+        self.assertEqual(compound["curated_references"][0]["availability"],
+                         "Research catalog listing")

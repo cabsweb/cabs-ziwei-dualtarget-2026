@@ -85,28 +85,11 @@ Pass the ranked shortlist's `pairs` to `screen_riptac_safety()` before downstrea
 
 ### Merge eligible pairs
 
-Group the eligible SL pairs and RIPTAC-like orientations by cancer and unordered UniProt pair. Each merged candidate retains its SL records and eligible RIPTAC-like orientations with their safety assessments. The degrader search reuses each protein lookup across pairs and orientations.
+Group eligible SL pairs and RIPTAC-like orientations by cancer and unordered UniProt pair. Retain each pathway's records and safety assessments.
 
 ### Search existing degraders
 
-```python
-from tools.pipeline import search_candidate_degraders
-
-report = search_candidate_degraders(
-    sl_screen["eligible_pairs"],
-    riptac_screen["eligible_orientations"],
-    raw_dir="data/raw",
-    crosswalk="data/gene_crosswalk_hgnc.jsonl",
-)
-```
-
-The search reads the local MolGlueDB and TPDdb compound exports for molecular glues, PROTACs, LYTACs, AUTOTACs, ATTECs, and AUTACs. It resolves MolGlueDB target symbols and unambiguous aliases through the annotated HGNC crosswalk, and joins available TPDdb activity records by compound ID and exact target accession. Isoform-specific evidence is indexed under the parent accession and retains the original isoform ID. LYTAC receptor annotations are recorded separately from substrate matches.
-
-The four lysosome and autophagy modalities use their respective `*_main_table.txt` exports and share `Lysosome-based_TPD_activity.txt`. An activity row without a target accession contributes no target-specific measurement.
-
-The report records coverage for both targets, the matching compounds and evidence, and the status of each source. Coverage is `unknown` if a target has no match and a main compound source could not be searched completely. Missing activity exports limit assay evidence. Compound matches from the main tables still contribute to coverage.
-
-A possible dual degrader requires one compound with a target-specific degradation measurement for each protein. These hits can support the planned literature review of established dual-target strategies. [Degrader search interfaces](technical_spec.md#implemented-eligible-pair-merge-and-degrader-search)
+Search local MolGlueDB and TPDdb exports and the [curated dual-target table][../data/dual_target_degraders.csv] for both proteins in each eligible pair. Report per-target compound matches, pair coverage, and evidence for any shared degrader. Fully covered pairs feed the planned literature review. [Degrader search guide](degrader_search.md)
 
 ## Proposed score system
 

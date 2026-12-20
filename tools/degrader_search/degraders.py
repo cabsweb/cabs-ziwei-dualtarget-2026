@@ -10,6 +10,11 @@ from ..idmap import _UNIPROT_ACCESSION
 
 
 MOLGLUE = "MolGlueDB_full.csv"
+CURATED = "dual_target_degraders.csv"
+CURATED_FIELDS = {
+    "compound", "modality", "recruited_machinery", "target_1_evidence",
+    "target_2_evidence", "smiles", "structure_source", "availability",
+}
 GLUE = "MG_main_table.txt"
 PROTAC = "PROTAC_main_table.txt"
 GLUE_ACTIVITY = "MG_activity.txt"
@@ -240,29 +245,30 @@ def _molglue_targets(row, symbols):
     return targets
 
 
-def _identity(row, source, keys_by_smiles):
+def _identity(smiles, key, source, source_id, keys_by_smiles):
     """Assign a chemical identity from an InChIKey or exact source SMILES.
 
     Parameters
     ----------
-    row : dict
-        Compound row from _read_table().
+    smiles, key : str
+        Structure and InChIKey as supplied by the source, or empty strings.
     source : str
         Source export filename.
+    source_id : str
+        Compound identifier from the source export.
     keys_by_smiles : dict
         InChIKeys linked to exact SMILES strings in MolGlueDB.
 
     Returns
     -------
     tuple
-        Internal ID, source ID and optional structure fields.
-        Example: ("smiles:CCO", "TPD-1", "CCO", None).
+        Internal ID and optional structure fields.
+        Example: ("smiles:CCO", "CCO", None).
     """
-    smiles = row["SMILES"].strip()
+    smiles = smiles.strip()
     if smiles.casefold() in {"", ".", "-", "na", "n/a", "not available"}:
         smiles = None
-    key = row.get("StdInChIKey", "").strip().upper()
-    source_id = row["id" if source == MOLGLUE else "TPD ID"].strip()
+    key = key.strip().upper()
     matching_keys = keys_by_smiles.get(smiles, set())
     if not INCHIKEY.fullmatch(key):
         key = next(iter(matching_keys)) if len(matching_keys) == 1 else None
@@ -272,7 +278,116 @@ def _identity(row, source, keys_by_smiles):
         compound_id = f"smiles:{smiles}"
     else:
         compound_id = f"{source}:{source_id}"
-    return compound_id, source_id, smiles, key
+    return compound_id, smiles, key
+
+
+def _index_curated_degraders(path, symbols, keys_by_smiles, compounds, by_target):
+    """Add curated records and their individually attributed target evidence.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        Curated CSV beside the raw export directory.
+    symbols : dict
+        Approved symbols and unambiguous aliases from _symbol_index().
+    keys_by_smiles : dict
+        Exact SMILES to known InChIKeys from load_degrader_catalog().
+    compounds, by_target : dict
+        Compound and target indexes populated by load_degrader_catalog().
+
+    Returns
+    -------
+    dict
+        Example: {"status": "ok", "record_count": 18, "indexed_count": 18}.
+    """
+    rows, report = _read_table(path, CURATED_FIELDS)
+    report["indexed_count"] = 0
+    unresolved = set()
+    invalid_rows = []
+    for number, row in enumerate(rows, start=1):
+        name = row["compound"].strip()
+        modality = row["modality"].strip()
+        try:
+            evidence_lists = [
+                json.loads(row[field])
+                for field in ("target_1_evidence", "target_2_evidence")
+            ]
+            if not name or not modality or any(
+                not isinstance(items, list) or not items or any(
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("target_gene"), str)
+                    or not item["target_gene"].strip()
+                    for item in items
+                )
+                for items in evidence_lists
+            ):
+                raise ValueError("Missing compound details or target evidence")
+        except ValueError:
+            invalid_rows.append(number)
+            continue
+
+        # Use the gene annotation for identity and keep the original protein
+        # labels, including source-specific variants and assay context.
+        resolved = []
+        for item in evidence_lists[0] + evidence_lists[1]:
+            gene = item["target_gene"].strip()
+            accession = symbols.get(gene.casefold())
+            if accession:
+                resolved.append((accession, item))
+            else:
+                unresolved.add(gene)
+        if not resolved:
+            continue
+
+        source_id = str(number)
+        compound_id, smiles, key = _identity(
+            row["smiles"], "", CURATED, name, keys_by_smiles
+        )
+        compound = compounds.setdefault(compound_id, {
+            "compound_id": compound_id, "compound_name": name,
+            "SMILES": smiles, "InChIKey": key, "modalities": [], "names": [],
+        })
+        if name not in compound["names"]:
+            compound["names"].append(name)
+        normalized = {
+            "molecular glue": "molecular glue", "e-lytac": "LYTAC",
+        }
+        for label in modality.split("+"):
+            label = label.strip()
+            category = normalized.get(label.casefold(), label)
+            if category not in compound["modalities"]:
+                compound["modalities"].append(category)
+        machinery = row["recruited_machinery"].strip() or None
+        compound.setdefault("curated_references", []).append({
+            "source_file": CURATED, "source_record_id": source_id,
+            "modality": modality, "recruited_machinery": machinery,
+            "structure_source": row["structure_source"].strip() or None,
+            "availability": row["availability"].strip() or None,
+        })
+        for accession, item in resolved:
+            evidence = {
+                "compound_id": compound_id, "target_id": accession,
+                "source_target_id": accession,
+                "source_target_label": item.get("target_protein"),
+                "modality": modality, "recruited_machinery": machinery,
+                "E3_ligase": machinery if machinery in {"CRBN", "VHL"} else None,
+                "lysosome_targeting_receptor": None,
+                "reference": item.get("activity_source"),
+                "source_database": "curated dual-target degraders",
+                "source_file": CURATED, "source_record_id": source_id,
+                "degradation_description": item.get("notes"),
+                "activities": [], "curated_evidence": item,
+            }
+            by_target[accession].setdefault(compound_id, []).append(evidence)
+        report["indexed_count"] += 1
+
+    if invalid_rows:
+        report["invalid_records"] = invalid_rows
+    if unresolved:
+        report["unresolved_target_genes"] = sorted(unresolved)
+    if (invalid_rows or unresolved) and report["status"] == "ok":
+        report["status"] = "partial"
+    return report
 
 
 def load_degrader_catalog(raw_dir, *, crosswalk=None):
@@ -281,7 +396,8 @@ def load_degrader_catalog(raw_dir, *, crosswalk=None):
     Parameters
     ----------
     raw_dir : str or pathlib.Path
-        Directory containing MolGlueDB and TPDdb exports.
+        Directory containing MolGlueDB and TPDdb exports. The optional
+        dual_target_degraders.csv is read from its parent directory.
     crosswalk : str or pathlib.Path or None, optional
         Annotated JSONL from preprocess_identifiers(). Defaults to
         gene_crosswalk_hgnc.jsonl alongside the raw directory.
@@ -340,6 +456,7 @@ def load_degrader_catalog(raw_dir, *, crosswalk=None):
             if source == GLUE and row["Subtype"].strip().casefold() != "degrader":
                 continue
             if source == MOLGLUE:
+                source_id = row["id"].strip()
                 targets = _molglue_targets(row, symbols)
                 name = row["Name"].strip()
                 ligase = row["RecruitingProtein"].strip()
@@ -360,8 +477,9 @@ def load_degrader_catalog(raw_dir, *, crosswalk=None):
             if not targets:
                 continue
 
-            compound_id, source_id, smiles, key = _identity(
-                row, source, keys_by_smiles
+            compound_id, smiles, key = _identity(
+                row["SMILES"], row.get("StdInChIKey", ""),
+                source, source_id, keys_by_smiles
             )
             compound = compounds.setdefault(compound_id, {
                 "compound_id": compound_id,
@@ -399,6 +517,9 @@ def load_degrader_catalog(raw_dir, *, crosswalk=None):
                 observations = by_target[canonical].setdefault(compound_id, [])
                 if evidence not in observations:
                     observations.append(evidence)
+    sources[CURATED] = _index_curated_degraders(
+        raw.parent / CURATED, symbols, keys_by_smiles, compounds, by_target
+    )
     return {"compounds": compounds, "by_target": dict(by_target), "sources": sources}
 
 
@@ -421,7 +542,8 @@ def find_degraders(target, catalog):
     accession = target["uniprot_id"].strip().upper()
     accession = accession.partition("-")[0]
     matches = catalog["by_target"].get(accession, {})
-    complete = all(
+    curated_status = catalog["sources"].get(CURATED, {}).get("status", "missing")
+    complete = curated_status in {"ok", "missing"} and all(
         catalog["sources"][source]["status"] == "ok"
         for source in (MOLGLUE, *TPD_MODALITIES)
     )
@@ -449,7 +571,7 @@ def classify_coverage(result_a, result_b):
 
 
 def find_dual_degraders(result_a, result_b):
-    """Find shared compounds with target-specific degradation measurements.
+    """Find shared compounds with measurements or curated target evidence.
 
     Parameters
     ----------
@@ -472,17 +594,30 @@ def find_dual_degraders(result_a, result_b):
     dual = []
     common = result_a["matches"].keys() & result_b["matches"].keys()
     for compound_id in sorted(common):
+        records_a = result_a["matches"][compound_id]
+        records_b = result_b["matches"][compound_id]
+        shared_curated_ids = {
+            row["source_record_id"] for row in records_a if "curated_evidence" in row
+        } & {
+            row["source_record_id"] for row in records_b if "curated_evidence" in row
+        }
         observations = {
             result["target_id"]: [
-                row for row in result["matches"][compound_id]
-                if any(activity["is_degradation"] for activity in row["activities"])
+                row for row in records
+                if ("curated_evidence" in row
+                    and row["source_record_id"] in shared_curated_ids)
+                or any(activity["is_degradation"] for activity in row["activities"])
             ]
-            for result in (result_a, result_b)
+            for result, records in ((result_a, records_a), (result_b, records_b))
         }
         if all(observations.values()):
             dual.append({
                 "compound_id": compound_id,
                 "target_ids": targets,
                 "evidence": observations,
+                "evidence_basis": (
+                    "curated_reference" if shared_curated_ids
+                    else "target_specific_measurements"
+                ),
             })
     return dual
