@@ -183,6 +183,7 @@ def _base_output(query):
         "run_at": _now(),
         "evidence": [],
         "caveats": [],
+        **judge.target_score_details({}),
     }
 
 
@@ -527,8 +528,9 @@ def _run(query):
 
     additional, phewas_reports = [], {}
     extra_ids = []
+    phewas_config = query.get("phewas")
     # Make large or network-dependent supplemental lookups opt-in.
-    if query.get("phewas") is not None:
+    if phewas_config is not None:
         if __package__:
             from .phewas import collect_associations
         else:
@@ -537,7 +539,7 @@ def _run(query):
             from tools.safety.phewas import collect_associations
 
         additional, phewas_reports = collect_associations(
-            target, query["phewas"]
+            target, phewas_config
         )
         for source, report in phewas_reports.items():
             if report["status"] in {"error", "partial"}:
@@ -546,14 +548,21 @@ def _run(query):
                 )
         for row in additional:
             scoring = row["scoring"] or {}
-            if scoring.get("score", 0) <= 0:
+            adverse = scoring.get("score", 0) > 0
+            if not adverse and not judge.reassuring_phewas(row):
                 continue
+            if adverse:
+                claim = f"Adverse burden association for {row['phenotype']}."
+                value = scoring["score"]
+            else:
+                claim = f"Upper 95% odds ratio bound for {row['phenotype']}."
+                value = row["odds_ratio_ci_upper"]
             evidence_id = _add_evidence(
                 evidence,
-                claim=f"Adverse burden association for {row['phenotype']}.",
-                value=scoring["score"],
-                direction="neg",
-                counts_toward="safety",
+                claim=claim,
+                value=value,
+                direction="neg" if adverse else "neutral",
+                counts_toward="safety" if adverse else "none",
                 database=row["source"],
                 version=row["cohort"]["release"],
                 url=row["source_url"],
@@ -565,7 +574,10 @@ def _run(query):
 
     items = {
         "phewas": judge.item_phewas(
-            associations, manual_genetic, disease, additional=additional
+            associations, manual_genetic, disease, additional=additional,
+            organ_penalties=(phewas_config or {}).get(
+                "organ_penalties", judge.ORGAN_PENALTIES
+            ),
         ),
         "lof": judge.item_lof(constraint),
         "expression": judge.item_expression(hpa),
@@ -578,11 +590,7 @@ def _run(query):
             "evidence_ids": [],
         }
     if burden_failed:
-        items["phewas"] = {
-            "status": "error",
-            "points": None,
-            "evidence_ids": [],
-        }
+        items["phewas"]["status"] = "error"
     if hpa_failed:
         items["expression"] = {
             "status": "error",
@@ -621,6 +629,7 @@ def _run(query):
     if not flags:
         flags = judge.red_flags(external_flags, [])
     output["a3_items"] = items
+    output.update(judge.target_score_details(items))
     output["red_flags"] = flags
     output["rule_basis"] = judge.RULE_BASIS
     output["findings"] = {

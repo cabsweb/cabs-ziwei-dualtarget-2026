@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from tools.safety import judge, phewas, run_for_targetcheckup
@@ -163,7 +163,13 @@ class PhewasTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertTrue(all(row["CollapsingModel"] == "ptv" for row in rows))
 
-    def test_supplement_uses_maximum_per_organ(self):
+    def test_penalty_counts_distinct_organs_and_uses_configured_tiers(self):
+        """Verify deduplication, tier boundaries and disease exclusion.
+
+        Examples
+        --------
+        Two qualifying organs produce `{"penalty": 5.0}` by default.
+        """
         baseline = {
             "phenotype_id": "MONDO_0005252", "organ": "cardiovascular",
             "scoring": {"score": 0.5},
@@ -171,11 +177,79 @@ class PhewasTests(unittest.TestCase):
         result = judge.item_phewas([], [], None, additional=[
             baseline, {**baseline, "scoring": {"score": 0.25}},
         ])
-        self.assertEqual(result["points"], 6.0)
+        self.assertEqual(result["penalty"], 2.5)
+        self.assertEqual(result["affected_organs"], ["cardiovascular"])
         excluded = judge.item_phewas(
             [], [], {"id": baseline["phenotype_id"]}, additional=[baseline],
         )
         self.assertEqual(excluded["status"], "empty")
+        self.assertEqual(excluded["penalty"], 0)
+        liver = {**baseline, "phenotype_id": "MONDO_0100192",
+                 "organ": "hepatic"}
+        self.assertEqual(judge.item_phewas(
+            [], [], None, additional=[baseline, liver],
+        )["penalty"], 5)
+        self.assertEqual(judge.item_phewas(
+            [], [], None, additional=[baseline, liver],
+            organ_penalties=[[1, 1], [3, 4]],
+        )["penalty"], 1)
+
+    def test_phenotype_evidence_requires_precise_odds_ratio(self):
+        """Classify the bound, missing data, and overlapping adverse evidence.
+
+        Examples
+        --------
+        `{"MONDO_0005252": "reassuring"}` for a QC-passing narrow interval.
+        """
+        for upper, expected in [
+            ("1.49", "reassuring"), ("1.5", "insufficient"),
+            ("", "insufficient"),
+        ]:
+            raw = {**AZ_ROW, "pValue": "0.8", "BinOddsRatio": "1.0",
+                   "BinOddsRatioLCI": "0.8", "BinOddsRatioUCI": upper}
+            row = phewas.normalize_association(
+                "az_phewas", raw, TARGET, {}, {},
+            )
+            result = judge.item_phewas([], [], None, additional=[row])
+            self.assertEqual(result["phenotype_evidence"], {
+                "MONDO_0005252": expected,
+            })
+            self.assertEqual(result["penalty"], 0)
+
+        raw["BinOddsRatioUCI"] = "1.3"
+        narrow = phewas.normalize_association("az_phewas", raw, TARGET, {}, {})
+        low_count = phewas.normalize_association(
+            "az_phewas", {**raw, "BinQVcases": "0", "BinQVcontrols": "1"},
+            TARGET, {}, {},
+        )
+        self.assertFalse(judge.reassuring_phewas(low_count))
+        adverse = phewas.normalize_association(
+            "az_phewas", AZ_ROW, TARGET, {}, {},
+        )
+        result = judge.item_phewas([], [], None, additional=[narrow, adverse])
+        self.assertEqual(result["phenotype_evidence"], {
+            "MONDO_0005252": "harmful",
+        })
+        self.assertEqual(result["penalty"], 2.5)
+
+    def test_baseline_uses_only_available_components_and_final_floors(self):
+        """Keep partial scores, clip large deductions and handle no baseline.
+
+        Examples
+        --------
+        One 1-point baseline and a 5-point penalty yield `{"safety_score": 0}`.
+        """
+        items = {
+            "lof": {"status": "ok", "points": 1},
+            "expression": {"status": "error", "points": None},
+            "phewas": {"status": "error", "penalty": 5.0},
+        }
+        self.assertEqual(judge.target_score_details(items), {
+            "baseline_score": 3.33, "baseline_component_count": 1,
+            "phewas_penalty": 5.0, "safety_score": 0.0,
+        })
+        phewas_only = {"phewas": items["phewas"]}
+        self.assertIsNone(judge.target_safety_score(phewas_only))
 
     @patch("tools.safety.phewas.get_json")
     def test_genebass_secondary_error_preserves_primary_rows(self, get_json):
@@ -208,10 +282,11 @@ class PhewasTests(unittest.TestCase):
             "uniprot_id": "P12345",
         }
         target_b = {**target_a, "gene_symbol": "OTHER", "uniprot_id": "P22222"}
+        burden = Mock(side_effect=[OSError("Burden source unavailable"), []])
         with patch.multiple(
             run_for_targetcheckup.fetch_genetics,
             gnomad=lambda _: {"found": True, "LOEUF": 0.8},
-            burden_associations=lambda _: [],
+            burden_associations=burden,
             tissue_breadth=lambda _: {"distribution": "Detected in some"},
             mouse_phenotypes=lambda _: [{
                 "models": [{"allelic_composition": "X<tm1>"}],
@@ -225,9 +300,16 @@ class PhewasTests(unittest.TestCase):
         self.assertEqual(result["eligible_pairs"], [])
         excluded, = result["excluded_pairs"]
         safety = excluded["safety"]
-        self.assertEqual(safety["target_a"]["safety_score"], 7.65)
-        self.assertEqual(safety["target_a"]["a3_items"]["phewas"]["points"], 4)
-        self.assertIsNone(safety["safety_score"])
+        self.assertEqual(safety["target_a"]["safety_score"], 7.5)
+        self.assertEqual(safety["target_a"]["phewas_penalty"], 2.5)
+        phewas_item = safety["target_a"]["a3_items"]["phewas"]
+        self.assertEqual(phewas_item["status"], "error")
+        self.assertEqual(phewas_item["evidence_state"], "harmful")
+        self.assertEqual(safety["target_b"]["safety_score"], 10)
+        self.assertEqual(
+            safety["target_b"]["safety_status"], "Insufficient evidence",
+        )
+        self.assertEqual(safety["safety_score"], 7.5)
         self.assertIn("heart failure", safety["red_flags"][0]["reason"])
         self.assertEqual(safety["red_flags"][0]["target"], "target_a")
         json.dumps(result, allow_nan=False)

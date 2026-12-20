@@ -79,7 +79,7 @@ The planned `search_target_pairs(cancer_query)` orchestration function will asse
 
 `tools.safety.screen.screen_sl_safety(pairs, disease=None)` receives ranked SL pairs and an optional disease record. It evaluates both targets with `assess_target_safety()` and reuses each UniProt accession's assessment for that call. It returns `eligible_pairs` and `excluded_pairs` in input order within each list. Each pair retains its original evidence and a `safety` record with both assessments, the nullable 0–10 pair score, target-attributed red flags, and a nullable exclusion reason. Only a returned genetic red flag on either target excludes the pair. [SL safety screen contract](safety_checker.md#sl-pair-safety-screen)
 
-Both safety screens accept an optional `phewas` configuration. `tools/safety/phewas.py` normalizes directional burden tests from the Genebass and All by All APIs and the indexed local AZ archive. Association scores are 0–1. They contribute to the existing 8-point phenome-wide component, which remains part of the normalized 0–10 target score. The runner retains source coverage and unscored findings. [Supplemental PheWAS setup and contract](safety_checker.md#supplemental-gene-level-phewas)
+Both safety screens accept an optional `phewas` configuration. `tools/safety/phewas.py` normalizes directional burden tests from the Genebass and All by All APIs and the indexed local AZ archive. Eligible adverse associations contribute affected organ systems to the configurable PheWAS penalty. The runner subtracts that penalty from the baseline score and retains phenotype evidence states, source coverage, and unscored findings. [Supplemental PheWAS setup and contract](safety_checker.md#supplemental-gene-level-phewas)
 
 ### Implemented RIPTAC-like functions
 
@@ -128,8 +128,8 @@ The downstream workflow places safety assessment before degrader lookup in both 
 | confidence_score       | Credibility of evidence; not necessarily synergy strength                                                                                                |
 | evidence_type          | Direct double perturbation, inferred dependency, pharmacological synergy, prediction                                                                     |
 | cancer_match           | Direct, indirect, unknown                                                                                                                                |
-| safety_score           | Target component total normalized from 17 to 10. The SL pair score is the lower target score. Incomplete scoring evidence yields null. |
-| evidence_status        | Sufficient when all four target components are scored and the assessment is error-free. SL pairs require sufficient evidence for both targets. RIPTAC-like orientations inherit the anchor’s status. |
+| safety_score           | Available baseline component points normalized to 0–10, less the PheWAS penalty, floored at zero. A target score is null when all baseline components are unavailable. The SL pair score is the lower target score when both scores are available. |
+| evidence_status        | Sufficient when the three baseline components and conclusive PheWAS evidence are available without reported evidence gaps or assessment errors. SL pairs require sufficient evidence for both targets. RIPTAC-like orientations inherit the anchor’s status. |
 | red_flags              | Harmful genetic associations meeting the lethal-phenotype and significance criteria                                                                      |
 | safety_status          | Concern identified, no concern identified, insufficient evidence                                                                                         |
 | coverage               | Both, one, neither, unknown                                                                                                                              |

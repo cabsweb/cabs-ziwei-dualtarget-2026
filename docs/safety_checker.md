@@ -17,27 +17,38 @@ The [standalone safety command options](cli.md#standalone-target-safety-runner) 
 | [`tools/safety/judge.py`](../tools/safety/judge.py) | Applies the scoring and red-flag rules without network access. |
 | [`data/raw/genetic_safety_manual.csv`](../data/raw/genetic_safety_manual.csv) | Supplements database coverage with curated literature. The runner uses rows marked `verified=yes` for the resolved gene and retains their provenance. |
 
-The adapter accepts the resolver's target record. The gene symbol identifies the manual records and gnomAD query. The Ensembl ID supports the burden, expression, and knockout lookups. Pass the selected disease's ontology `id` when the phenotype for that disease should be excluded from the phenome-wide point deduction.
+The adapter accepts the resolver's target record. The gene symbol identifies the manual records and gnomAD query. The Ensembl ID supports the burden, expression, and knockout lookups. Pass the selected disease's ontology `id` to exempt that disease from the phenome-wide penalty.
 
 ## Scoring
 
 | Component                     | Rule                                                                                                                                                                                                                                                                                                                                      |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Phenome-wide association scan | Starts at 8 points and deducts 4 per distinct affected organ system, with a floor of 0. The rule looks for increased risk with reduced gene function, excludes the selected disease and curated signals marked as contradicted, and uses the first eligible therapeutic area. A row without an eligible area remains visible as evidence. |
+| Phenome-wide association scan | Deducts 0 for zero affected organ systems, 2.5 for one, or 5 for two or more. The rule looks for increased risk with reduced gene function, excludes the selected disease and curated signals marked as contradicted, and uses the first eligible therapeutic area. A row without an eligible area remains visible as evidence and contributes zero organs. |
 | Loss-of-function tolerance    | LOEUF below 0.45 earns 1 point, 0.45 to below 0.60 earns 2, and 0.60 or above earns 3. LOEUF is the upper confidence bound on the observed-to-expected loss-of-function variant ratio.                                                                                                                                                    |
 | Tissue expression             | HPA RNA detected in a single tissue or in some tissues earns 3 points, detection in many earns 2, and detection in all earns 1.                                                                                                                                                                                                           |
 | Mouse knockout phenotypes     | The draft filter retains single-gene `tm` or IMPC models. Mortality, aging, or reproductive phenotype classes earn 1 point, other abnormalities earn 2, and exclusively normal phenotypes earn 3.                                                                                                                                         |
 
 A genetic red flag requires a harmful loss-of-function association, a p-value below `5e-8`, and an ontology ID in the configured lethal phenotype list. The list includes sudden death, malignant neoplasm, heart failure, liver failure, ventricular fibrillation, and cardiac arrest. Myocardial infarction and stroke signals appear in caveats. Constraint, expression, and knockout findings contribute to their component scores.
 
+The baseline score is `10 × sum(available baseline points) / (3 × number of available baseline components)`. The final `safety_score` is `max(0, baseline_score − phewas_penalty)`, rounded to two decimals after subtraction. Both scores are null when all three baseline components are unavailable. Higher scores indicate fewer concerns under the available scoring rules. For example, with 3 LoF points, 2 expression points, missing knockout data, and one affected organ, the baseline is 8.33 and the final score is 5.83.
+
+### Phenome-wide evidence states
+
+| State | Interpretation |
+| --- | --- |
+| `harmful` | An eligible adverse association was detected. Its organ contributes to the penalty if an eligible mapping is available. |
+| `reassuring` | For this phenotype, a QC-passing pLoF or PTV association has an upper 95% odds ratio bound strictly below 1.5 and no eligible harmful association was detected. The penalty is zero for this phenotype. |
+| `insufficient` | Available data cannot establish either state. Examples include missing associations, an unavailable odds ratio bound, and a bound at or above 1.5 in the absence of an eligible harmful signal. The penalty is zero for this phenotype. |
+
+Harmful findings take precedence for a phenotype. The scan summary reports the strongest state present, in the order harmful, reassuring, insufficient. Inspect `phenotype_evidence` for individual states. Reassuring evidence applies to the assessed phenotype and contributes zero bonus points. Missing associations remain a coverage gap.
+
 ## Results and evidence
 
-- Each component returns `status`, `points`, and `evidence_ids`. Missing or failed components have null points.
+- Each component returns `status`, `points`, and `evidence_ids`. Missing or failed baseline components have null points. PheWAS uses a penalty and always has null points.
 - `findings` contains source records. `evidence` contains claims and references with source, query, retrieval time, and release where available. Curated literature cites its PMID and marks records with contradictory evidence as `conflicting`.
-- The adapter reports `Concern identified` when a red flag fires or a component loses points. It reports `Insufficient evidence` when evidence is incomplete and no concern is identified. `No concern identified` means all four components were assessed without triggering the draft concern criteria.
-- The separate `evidence_status` field is `sufficient` when all four components have scores and the assessment completed without errors. It is `insufficient` otherwise, even when the available evidence identifies a concern or red flag. This describes coverage under the checker’s rules.
+- The adapter reports `Concern identified` for a red flag, harmful PheWAS evidence, or a below-maximum baseline component. It reports `Insufficient evidence` when coverage is incomplete and no concern was identified. A numerical score can accompany either status.
+- `evidence_status` is `sufficient` when all three baseline components are available, PheWAS has a harmful or reassuring state with no reported insufficient phenotype, and the assessment completed without errors. Otherwise it is `insufficient`. This field describes coverage independently of the numerical score.
 - An empty database result may reflect limited coverage. Source failures appear in caveats, and the result can retain findings and flags from other sources. Source records preserve the language and values supplied by the underlying dataset.
-- The target adapter converts the sum of component points to a 0–10 score using `10 × earned points / 17`, rounded to two decimals. The 17-point maximum combines 8 phenome-wide points and 3 points for each other component. A target score is null when any component is unscored or has a non-`ok` status.
 
 ## Supplemental gene-level PheWAS
 
@@ -79,7 +90,9 @@ The association score is the product of statistics, effect, severity, and functi
 | Severity | Lethal → 1, clinically relevant → 0.5, minor → 0.25 |
 | Functional relevance | pLoF/PTV → 1, combined pLoF and damaging missense → 0.5, damaging missense → 0.25 |
 
-For a mapped adverse association with a nonzero score, the phenome-wide component can deduct up to four points per organ, scaled by the highest association score in the organ. Existing deductions take precedence for covered organs or phenotypes. This avoids adding repeated signals across models or overlapping UK Biobank cohorts. The queried disease remains exempt from the phenome-wide deduction. A new source can trigger the genetic red-flag gate only for a scored pLoF/PTV association with a configured lethal outcome and `p < 5e-8`. The final target and pair safety scores stay on the **0–10 scale**.
+A mapped adverse association with a nonzero score contributes its organ to the affected-organ count. Multiple signals for the same organ contribute once. Open Targets and verified literature organ mappings take precedence for phenotypes they already cover. The queried disease remains exempt from the phenome-wide penalty. A supplemental source can trigger the genetic red-flag gate only for a scored pLoF/PTV association with a configured lethal outcome and `p < 5e-8`.
+
+Set `phewas.organ_penalties` to change the penalty tiers. Each entry contains the minimum organ count and the deduction in 0–10 points. The default is `[[1, 2.5], [2, 5]]`. Counts must be positive and strictly increasing. Penalties must be nondecreasing and between 0 and 10. Use `{"sources": [], "organ_penalties": [[1, 2], [2, 4]]}` to change the tiers without enabling supplemental sources.
 
 Rows and scoring reasons appear in `findings.supplemental_phewas`. Source coverage appears in `phewas_sources`, with statuses `ok`, `empty`, `unavailable`, `partial`, or `error`. An empty source or the absence of qualifying adverse findings from these supplemental lookups cannot supply a passing phenome-wide component by itself. [Genebass methods](https://app.genebass.org/walkthrough) · [All by All gene API](https://github.com/broadinstitute/all-by-all-aou-browser/blob/main/axaou-server/src/genes/routes.rs) · [AZ PheWAS Portal](https://www.azphewas.com/)
 
@@ -96,16 +109,17 @@ Rows and scoring reasons appear in `findings.supplemental_phewas`. Source covera
 | `status` | `ok`, `empty`, or `error`. An `error` result may still include partial evidence. |
 | `safety_status` | `Concern identified`, `No concern identified`, or `Insufficient evidence`. |
 | `evidence_status` | `sufficient` or `insufficient`. Inspect `a3_items` and `caveats` for coverage gaps. An `empty` phenome-wide result indicates no usable evidence was returned. An `error` indicates a failed lookup or assessment. |
-| `a3_items` | Object keyed by `phewas`, `lof`, `expression`, and `knockout`. Each item has `status` (`ok`, `empty`, or `error`), `points` (number or null), and `evidence_ids` (array of strings). |
+| `a3_items` | Object keyed by `phewas`, `lof`, `expression`, and `knockout`. Each item has `status` (`ok`, `empty`, or `error`), `points` (number or null), and `evidence_ids` (array of strings). PheWAS also has `evidence_state`, `phenotype_evidence` keyed by phenotype identifier or label, `affected_organs`, and `penalty`. |
 | `rule_basis` | Version identifier for the component and red-flag rules. |
 | `red_flags` | Array of objects containing a `reason` string and an `evidence_ids` array. |
 | `findings` | Object containing `burden_associations`, `manual_genetic`, and `mouse_phenotypes` arrays and `constraint` and `expression` objects. |
 | `evidence` | Array of objects containing `id`, `claim`, `value`, `unit`, `direction`, `counts_toward`, and `source`. The source object contains `database`, `version`, `url`, `query`, and `retrieved_at`. Curated literature also has `strength`. |
 | `caveats` | Array of strings describing assumptions, gaps, and source failures. |
-| `safety_score` | The normalized target score from 0 to 10, or null for incomplete scoring evidence. Higher values indicate fewer concerns under the draft component rules. |
+| `baseline_score`, `baseline_component_count` | Baseline score from 0 to 10, or null when the number of available baseline components is zero. The count ranges from 0 to 3. |
+| `phewas_penalty`, `safety_score` | PheWAS deduction and final score, both on the 0–10 scale. The final score is null when the baseline is unavailable. |
 | `exclusion_reason` | Null at the target level. The SL screen records a reason at the pair level. |
 
-When validation or assembly fails before components are assembled, `a3_items` and `rule_basis` may be absent. The adapter still returns `findings: {}` and `red_flags: []`. The JSON CLI emits the runner result before the adapter adds `target_id`, `safety_status`, `evidence_status`, `safety_score`, and `exclusion_reason`.
+When validation or assembly fails before components are assembled, `a3_items` and `rule_basis` may be absent. The adapter still returns `findings: {}` and `red_flags: []`. The JSON CLI emits the score breakdown with the runner result. The adapter adds `target_id`, `safety_status`, `evidence_status`, and `exclusion_reason`.
 
 ## SL pair safety screen
 

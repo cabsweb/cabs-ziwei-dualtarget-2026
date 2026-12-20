@@ -106,7 +106,8 @@ class SLSafetyTests(unittest.TestCase):
             safety["target_b"]["safety_status"], "Insufficient evidence"
         )
         self.assertEqual(safety["target_b"]["caveats"], ["Source unavailable"])
-        self.assertIsNone(safety["target_a"]["safety_score"])
+        self.assertEqual(safety["target_a"]["safety_score"], 3.33)
+        self.assertEqual(safety["target_a"]["baseline_component_count"], 1)
         self.assertIsNone(safety["target_b"]["safety_score"])
         self.assertIsNone(safety["safety_score"])
         self.assertEqual(safety["target_a"]["evidence_status"], "insufficient")
@@ -120,13 +121,13 @@ class SLSafetyTests(unittest.TestCase):
             {
                 "status": "ok",
                 "a3_items": {
-                    name: {"status": "ok", "points": value}
-                    for name, value in zip(
-                        ("phewas", "lof", "expression", "knockout"), points
-                    )
+                    **{name: {"status": "ok", "points": 3}
+                       for name in ("lof", "expression", "knockout")},
+                    "phewas": {"status": "ok", "points": None,
+                               "evidence_state": state, "penalty": penalty},
                 },
             }
-            for points in [(8, 3, 3, 3), (0, 3, 3, 3)]
+            for state, penalty in [("reassuring", 0), ("harmful", 5)]
         ]
         pair = {
             "pair_id": "P12345:Q67890",
@@ -140,14 +141,14 @@ class SLSafetyTests(unittest.TestCase):
         eligible, = screened["eligible_pairs"]
         safety = eligible["safety"]
         self.assertEqual(safety["target_a"]["safety_score"], 10.0)
-        self.assertEqual(safety["target_b"]["safety_score"], 5.29)
-        self.assertEqual(safety["safety_score"], 5.29)
+        self.assertEqual(safety["target_b"]["safety_score"], 5.0)
+        self.assertEqual(safety["safety_score"], 5.0)
         self.assertEqual(safety["evidence_status"], "sufficient")
         self.assertEqual(safety["target_b"]["evidence_status"], "sufficient")
         self.assertEqual(
             safety["target_b"]["safety_status"], "Concern identified"
         )
-        self.assertEqual(safety["target_b"]["a3_items"]["phewas"]["points"], 0)
+        self.assertIsNone(safety["target_b"]["a3_items"]["phewas"]["points"])
 
     @patch("tools.safety.screen.assess_target_safety")
     def test_empty_input_skips_assessment(self, assess):

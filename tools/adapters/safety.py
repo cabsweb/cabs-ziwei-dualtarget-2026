@@ -1,6 +1,6 @@
 """Protein target safety adapter for the screening workflow."""
 
-from ..safety.judge import A3_POINTS, target_safety_score
+from ..safety.judge import A3_POINTS, target_score_details
 from ..safety.run_for_targetcheckup import run
 
 
@@ -47,12 +47,21 @@ def assess_target_safety(target, disease=None, *, phewas=None):
     })
     flags = result.get("red_flags", [])
     items = result.get("a3_items", {})
+    if "baseline_component_count" not in result:
+        result = {**result, **target_score_details(items)}
+
     # Coverage and concern can differ when a source reports partial evidence.
-    score = target_safety_score(items)
-    sufficient = result["status"] == "ok" and score is not None
-    concern = flags or any(
-        item["points"] is not None and item["points"] < A3_POINTS[name]
-        for name, item in items.items()
+    phewas_item = items.get("phewas", {})
+    phenotype_states = phewas_item.get("phenotype_evidence", {}).values()
+    sufficient = (
+        result["status"] == "ok"
+        and result["baseline_component_count"] == len(A3_POINTS)
+        and phewas_item.get("evidence_state") in {"harmful", "reassuring"}
+        and "insufficient" not in phenotype_states
+    )
+    concern = flags or phewas_item.get("evidence_state") == "harmful" or any(
+        item.get("points") is not None and item["points"] < A3_POINTS[name]
+        for name, item in items.items() if name in A3_POINTS
     )
     if concern:
         safety_status = "Concern identified"
@@ -63,7 +72,6 @@ def assess_target_safety(target, disease=None, *, phewas=None):
     return {
         **result,
         "target_id": target_id,
-        "safety_score": score,
         "safety_status": safety_status,
         "evidence_status": "sufficient" if sufficient else "insufficient",
         "red_flags": flags,

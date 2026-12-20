@@ -81,7 +81,7 @@ For downstream prioritization, each target with complete component evidence rece
 
 ### Anchor safety (RIPTAC-like)
 
-Pass the ranked shortlist's `pairs` to `screen_riptac_safety()` before downstream lookup. The screen assesses the anchor in each supplied orientation and excludes that orientation only if its anchor has a genetic red flag. The same protein pair can advance through a reverse orientation if that direction was shortlisted and its anchor has no flag. The orientation carries its anchor's 0–10 safety score, or null when the anchor's evidence is incomplete. [RIPTAC-like safety screen](safety_checker.md#riptac-like-anchor-safety-screen)
+Pass the ranked shortlist's `pairs` to `screen_riptac_safety()` before downstream lookup. The screen assesses the anchor in each supplied orientation and excludes that orientation only if its anchor has a genetic red flag. The same protein pair can advance through a reverse orientation if that direction was shortlisted and its anchor has no flag. The orientation carries its anchor's 0–10 safety score, or null when all anchor baseline components are unavailable. [RIPTAC-like safety screen](safety_checker.md#riptac-like-anchor-safety-screen)
 ## Proposed score system
 
 | Criterion for target pair                    | Revised weight |

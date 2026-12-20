@@ -350,6 +350,13 @@ def normalize_association(source, raw, target, metadata, config):
     ontology = ONTOLOGY.fullmatch(str(oid))
     variant_class = MODELS[source].get(model)
     effect_scale = "odds_ratio" if odds is not None else None
+    # Track bounds whose units match an odds ratio. Generic CI fields can
+    # describe beta, even on a row with an odds ratio.
+    odds_ci_upper = None
+    if source == "az_phewas" and raw["Type"] == "Binary":
+        lower = number(raw.get("BinOddsRatioLCI"))
+        if odds is not None and (lower is None or 0 < lower <= odds):
+            odds_ci_upper = number(raw.get("BinOddsRatioUCI"))
     if mapping.get("effect_scale") == "standardized_beta" and odds is None:
         effect_scale = "beta"
     elif mapping.get("effect_scale") == "log_odds" and beta is not None:
@@ -358,6 +365,8 @@ def normalize_association(source, raw, target, metadata, config):
             effect_scale, odds = "odds_ratio", math.exp(beta)
             lo = math.exp(lo) if lo is not None else None
             hi = math.exp(hi) if hi is not None else None
+            if lo is None or lo <= odds:
+                odds_ci_upper = hi
 
     row = {
         "source": source, "ensembl_id": target["ensembl"] or None,
@@ -371,6 +380,7 @@ def normalize_association(source, raw, target, metadata, config):
         "model": model, "variant_class": variant_class, "test": "burden",
         "p_value": p, "odds_ratio": odds, "beta": beta,
         "effect_scale": effect_scale, "confidence_interval": [lo, hi],
+        "odds_ratio_ci_upper": odds_ci_upper,
         "adverse_direction": mapping.get("adverse_direction"),
         "reported_direction": direction, "qc_status": qc_status,
         "cohort": {
