@@ -36,7 +36,7 @@ flowchart TD
     O --> Q[Merge eligible pairs]
     P --> Q
 
-    Q --> R[Search existing MGs and PROTACs]
+    Q --> R[Search existing degraders]
     R --> S{Both targets covered?}
 
     S -->|No| T[Report incomplete coverage]
@@ -75,13 +75,39 @@ Pass the processed Xena data directory to `rank_sl_pairs(..., data_dir=data_dir)
 
 Pass ranked SL pairs to `screen_sl_safety(pairs, disease=None)` before degrader lookup. It calls the target safety checker for both proteins. The checker uses genetic loss of function as a proxy for protein degradation. It assesses phenome-wide associations using Open Targets human burden data and verified rows from `data/raw/genetic_safety_manual.csv`, loss-of-function tolerance from gnomAD, normal-tissue RNA expression from the Human Protein Atlas, and mouse knockout phenotypes from Open Targets.
 
-Exclude the pair if either target has a genetic red flag. Other concerns, missing evidence, and source errors remain visible in the assessments and do not trigger exclusion on their own. The planned degrader lookup consumes `eligible_pairs`. Keep `excluded_pairs` and their flag evidence for reporting. [Safety checker guide](safety_checker.md#sl-pair-safety-screen)
+Exclude the pair if either target has a genetic red flag. Other concerns, missing evidence, and source errors remain visible in the assessments and do not trigger exclusion on their own. Pass `eligible_pairs` to degrader lookup. Keep `excluded_pairs` and their flag evidence for reporting. [Safety checker guide](safety_checker.md#sl-pair-safety-screen)
 
 For downstream prioritization, each target with complete component evidence receives a normalized score out of 10. The pair carries the lower target score, or null if either target has insufficient scoring evidence.
 
 ### Anchor safety (RIPTAC-like)
 
 Pass the ranked shortlist's `pairs` to `screen_riptac_safety()` before downstream lookup. The screen assesses the anchor in each supplied orientation and excludes that orientation only if its anchor has a genetic red flag. The same protein pair can advance through a reverse orientation if that direction was shortlisted and its anchor has no flag. The orientation carries its anchor's 0–10 safety score, or null when all anchor baseline components are unavailable. [RIPTAC-like safety screen](safety_checker.md#riptac-like-anchor-safety-screen)
+
+### Merge eligible pairs
+
+Group the eligible SL pairs and RIPTAC-like orientations by cancer and unordered UniProt pair. Each merged candidate retains its SL records and eligible RIPTAC-like orientations with their safety assessments. The degrader search reuses each protein lookup across pairs and orientations.
+
+### Search existing degraders
+
+```python
+from tools.pipeline import search_candidate_degraders
+
+report = search_candidate_degraders(
+    sl_screen["eligible_pairs"],
+    riptac_screen["eligible_orientations"],
+    raw_dir="data/raw",
+    crosswalk="data/gene_crosswalk_hgnc.jsonl",
+)
+```
+
+The search reads the local MolGlueDB and TPDdb compound exports for molecular glues, PROTACs, LYTACs, AUTOTACs, ATTECs, and AUTACs. It resolves MolGlueDB target symbols and unambiguous aliases through the annotated HGNC crosswalk, and joins available TPDdb activity records by compound ID and exact target accession. Isoform-specific evidence is indexed under the parent accession and retains the original isoform ID. LYTAC receptor annotations are recorded separately from substrate matches.
+
+The four lysosome and autophagy modalities use their respective `*_main_table.txt` exports and share `Lysosome-based_TPD_activity.txt`. An activity row without a target accession contributes no target-specific measurement.
+
+The report records coverage for both targets, the matching compounds and evidence, and the status of each source. Coverage is `unknown` if a target has no match and a main compound source could not be searched completely. Missing activity exports limit assay evidence. Compound matches from the main tables still contribute to coverage.
+
+A possible dual degrader requires one compound with a target-specific degradation measurement for each protein. These hits can support the planned literature review of established dual-target strategies. [Degrader search interfaces](technical_spec.md#implemented-eligible-pair-merge-and-degrader-search)
+
 ## Proposed score system
 
 | Criterion for target pair                    | Revised weight |
