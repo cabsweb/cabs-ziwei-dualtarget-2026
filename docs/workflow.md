@@ -36,7 +36,7 @@ flowchart TD
     O --> Q[Merge eligible pairs]
     P --> Q
 
-    Q --> R[Search existing MGs and PROTACs]
+    Q --> R[Search existing degraders]
     R --> S{Both targets covered?}
 
     S -->|No| T[Report incomplete coverage]
@@ -75,13 +75,22 @@ Pass the processed Xena data directory to `rank_sl_pairs(..., data_dir=data_dir)
 
 Pass ranked SL pairs to `screen_sl_safety(pairs, disease=None)` before degrader lookup. It calls the target safety checker for both proteins. The checker uses genetic loss of function as a proxy for protein degradation. It assesses phenome-wide associations using Open Targets human burden data and verified rows from `data/raw/genetic_safety_manual.csv`, loss-of-function tolerance from gnomAD, normal-tissue RNA expression from the Human Protein Atlas, and mouse knockout phenotypes from Open Targets.
 
-Exclude the pair if either target has a genetic red flag. Other concerns, missing evidence, and source errors remain visible in the assessments and do not trigger exclusion on their own. The planned degrader lookup consumes `eligible_pairs`. Keep `excluded_pairs` and their flag evidence for reporting. [Safety checker guide](safety_checker.md#sl-pair-safety-screen)
+Exclude the pair if either target has a genetic red flag. Other concerns, missing evidence, and source errors remain visible in the assessments and do not trigger exclusion on their own. Pass `eligible_pairs` to degrader lookup. Keep `excluded_pairs` and their flag evidence for reporting. [Safety checker guide](safety_checker.md#sl-pair-safety-screen)
 
 For downstream prioritization, each target with complete component evidence receives a normalized score out of 10. The pair carries the lower target score, or null if either target has insufficient scoring evidence.
 
 ### Anchor safety (RIPTAC-like)
 
 Pass the ranked shortlist's `pairs` to `screen_riptac_safety()` before downstream lookup. The screen assesses the anchor in each supplied orientation and excludes that orientation only if its anchor has a genetic red flag. The same protein pair can advance through a reverse orientation if that direction was shortlisted and its anchor has no flag. The orientation carries its anchor's 0–10 safety score, or null when all anchor baseline components are unavailable. [RIPTAC-like safety screen](safety_checker.md#riptac-like-anchor-safety-screen)
+
+### Merge eligible pairs
+
+Group eligible SL pairs and RIPTAC-like orientations by cancer and unordered UniProt pair. Retain each pathway's records and safety assessments.
+
+### Search existing degraders
+
+Search local MolGlueDB and TPDdb exports and the [curated dual-target table][../data/dual_target_degraders.csv] for both proteins in each eligible pair. Report per-target compound matches, pair coverage, and evidence for any shared degrader. Fully covered pairs feed the planned literature review. [Degrader search guide](degrader_search.md)
+
 ## Proposed score system
 
 | Criterion for target pair                    | Revised weight |

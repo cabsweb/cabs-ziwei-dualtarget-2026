@@ -56,18 +56,18 @@ The unordered `pair_id` joins the two sorted UniProt protein accessions with `:`
 
 ### Implemented cancer-resolution and pair-evidence functions
 
-| Function | Input | Output |
-| --- | --- | --- |
-| `resolve_cancer(query, catalog)` | Cancer name or OncoTree code, plus the versioned OncoTree catalog | `CancerResolution`. Resolve the cancer before selecting models or searching for evidence. |
-| `find_cell_models(cancer, model_csv)` | Resolved `Cancer` and a CSV path. DepMap metadata requires `ModelID`, `OncotreeCode`, and `CellLineName`. | Tuple of `list[CellModel]` and `SourceReport`. |
-| `search_combinatorial_crispr(cancer, cell_models, workbook)` | Resolved `Cancer`, selected models, and a path to the CRISPR workbook | `SourceResult` with one evidence observation per qualifying pair and screened cell line. |
-| `find_seed_genes(cancer, *, limit=5)` | Resolved `Cancer` and optional positive limit | Ranked list of seed tuples. An unmatched or ambiguous disease yields an empty list. |
-| `search_synlethdb(cancer, cell_models, *, seed_lookup=None)` | Resolved `Cancer`, a model list that may be empty, and an optional callable accepting the cancer and yielding seed tuples | `SourceResult` with partner evidence and seed provenance. By default it calls `find_seed_genes()`. |
-| `resolve_targets(identifiers)` | Iterable of gene symbols, aliases, or UniProt accessions | List of resolver dictionaries in the original input order. |
-| `resolve_evidence_targets(evidence_records)` | Combined `list[EvidenceRecord]` from both adapters | `dict[str, dict]` mapping original source symbols to resolver records, including failures. |
-| `merge_synergy(cancer_id, evidence_records, resolved_targets)` | OncoTree code, combined evidence, and the symbol-keyed resolver mapping | Tuple of `list[TargetPair]` and `list[UnresolvedPair]`. |
-| `load_disease_associations(disease_id)` | Open Targets disease ID from seed provenance | Positive direct association scores indexed by Ensembl gene ID and case-folded approved symbol, or null if the disease is unavailable. |
-| `rank_sl_pairs(cancer, cell_models, pairs, *, association_lookup=None, data_dir=None)` | Resolved cancer, DepMap models, merged SL pairs, optional Open Targets lookup override, and optional Xena processor output directory | Ranked SL pairs with cancer-context assessments and, when requested, tumor-to-normal expression assessments. |
+| Module and function                                                                                                                                              | Input                                                                                                                                | Output                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| [`tools/cancer_resolution/cancer.py`](../tools/cancer_resolution/cancer.py) · `resolve_cancer(query, catalog)`                                                   | Cancer name or OncoTree code, plus the versioned OncoTree catalog                                                                    | `CancerResolution`. Resolve the cancer before selecting models or searching for evidence.                                             |
+| [`tools/cancer_resolution/depmap.py`](../tools/cancer_resolution/depmap.py) · `find_cell_models(cancer, model_csv)`                                              | Resolved `Cancer` and a CSV path. DepMap metadata requires `ModelID`, `OncotreeCode`, and `CellLineName`.                            | Tuple of `list[CellModel]` and `SourceReport`.                                                                                        |
+| [`tools/SL_pair/crispr.py`](../tools/SL_pair/crispr.py) · `search_combinatorial_crispr(cancer, cell_models, workbook)`                                           | Resolved `Cancer`, selected models, and a path to the CRISPR workbook                                                                | `SourceResult` with one evidence observation per qualifying pair and screened cell line.                                              |
+| [`tools/SL_pair/seed.py`](../tools/SL_pair/seed.py) · `find_seed_genes(cancer, *, limit=5)`                                                                      | Resolved `Cancer` and optional positive limit                                                                                        | Ranked list of seed tuples. An unmatched or ambiguous disease yields an empty list.                                                   |
+| [`tools/SL_pair/synlethdb.py`](../tools/SL_pair/synlethdb.py) · `search_synlethdb(cancer, cell_models, *, seed_lookup=None)`                                     | Resolved `Cancer`, a model list that may be empty, and an optional callable accepting the cancer and yielding seed tuples            | `SourceResult` with partner evidence and seed provenance. By default it calls `find_seed_genes()`.                                    |
+| [`tools/identifiers.py`](../tools/identifiers.py) · `resolve_targets(identifiers)`                                                                               | Iterable of gene symbols, aliases, or UniProt accessions                                                                             | List of resolver dictionaries in the original input order.                                                                            |
+| [`tools/SL_pair/synergy.py`](../tools/SL_pair/synergy.py) · `resolve_evidence_targets(evidence_records)`                                                         | Combined `list[EvidenceRecord]` from both adapters                                                                                   | `dict[str, dict]` mapping original source symbols to resolver records, including failures.                                            |
+| [`tools/SL_pair/synergy.py`](../tools/SL_pair/synergy.py) · `merge_synergy(cancer_id, evidence_records, resolved_targets)`                                       | OncoTree code, combined evidence, and the symbol-keyed resolver mapping                                                              | Tuple of `list[TargetPair]` and `list[UnresolvedPair]`.                                                                               |
+| [`tools/SL_pair/seed.py`](../tools/SL_pair/seed.py) · `load_disease_associations(disease_id)`                                                                    | Open Targets disease ID from seed provenance                                                                                         | Positive direct association scores indexed by Ensembl gene ID and case-folded approved symbol, or null if the disease is unavailable. |
+| [`tools/SL_pair/cancer_context.py`](../tools/SL_pair/cancer_context.py) · `rank_sl_pairs(cancer, cell_models, pairs, *, association_lookup=None, data_dir=None)` | Resolved cancer, DepMap models, merged SL pairs, optional Open Targets lookup override, and optional Xena processor output directory | Ranked SL pairs with cancer-context assessments and, when requested, tumor-to-normal expression assessments.                          |
 
 SynLethDB partner responses provide reported cell lines and evidence source labels. The adapter retains the source annotations and references and maps uniquely identified cells to DepMap models. The ranker checks those models against the query cancer and its OncoTree descendants. Its tiers, in priority order, are matched experimental, matched computational, other matched evidence, positive direct Open Targets partner association, and no positive partner association established. The fallback runs only for pairs without a matched model and caches each disease lookup for the ranking call. Missing or failed lookups retain the pair and preserve the available status information. [SL evidence and ranking](SL_pair.md#cancer-context-ranking)
 
@@ -91,7 +91,26 @@ Both safety screens accept an optional `phewas` configuration. `tools/safety/phe
 | Pair assessment and ranking | `assess_spatial_codistribution()`, `assess_coexpression()`, `rank_riptac_pairs()` | Ranked orientations with shared cell compartments and model coverage. Model coverage reports the fraction of evaluable laboratory models that meet the relevant cutoffs. The joint measure requires both RNA values and a measured effector gene effect. |
 | Anchor safety screening | `tools.safety.screen.screen_riptac_safety(orientations, disease=None)` | Eligible and excluded orientations with anchor assessments, nullable 0–10 anchor-derived safety scores, and exclusion reasons. Only anchor red flags exclude an orientation. |
 
-The ranked report includes pool sizes, the count of orientations considered, and the returned shortlist. It sets `anchor_safety_status` to `not_run`. Pass its `pairs` list to the anchor safety screen as a separate step. Merging eligible orientations with SL pairs remains planned. [Module contracts](RIPTAC_like_pairs.md#74-module-inputs-and-outputs) · [CLI](cli.md#riptac-like-pair-generation)
+The ranked report includes pool sizes, the count of orientations considered, and the returned shortlist. It sets `anchor_safety_status` to `not_run`. Pass its `pairs` list to the anchor safety screen as a separate step. [Module contracts](RIPTAC_like_pairs.md#74-module-inputs-and-outputs) · [CLI](cli.md#riptac-like-pair-generation)
+
+### Implemented eligible-pair merge and degrader search
+
+| Module and function | Input | Output |
+| --- | --- | --- |
+| `tools.pipeline.merge_candidate_pairs(eligible_pairs, eligible_orientations)` | The eligible record lists from the SL and RIPTAC-like safety screens | Merged candidates keyed by `cancer_id` and unordered `pair_id` |
+| `tools.pipeline.search_candidate_degraders(eligible_pairs, eligible_orientations, *, raw_dir="data/raw", crosswalk=None)` | The same eligible lists and optional paths to local exports and the annotated HGNC crosswalk | Degrader search report |
+| `tools.degrader_search.degraders.load_degrader_catalog(raw_dir, *, crosswalk=None)` | Local export directory, optional annotated HGNC crosswalk path, and optional `dual_target_degraders.csv` beside the raw directory | Catalog with `compounds`, `by_target`, and `sources` mappings |
+| `tools.degrader_search.degraders.find_degraders(target, catalog)` | Resolved target dictionary and loaded catalog | Target lookup result |
+| `tools.degrader_search.degraders.classify_coverage(result_a, result_b)` | Two target lookup results | `both`, `one`, `neither`, or `unknown` |
+| `tools.degrader_search.degraders.find_dual_degraders(result_a, result_b)` | Two target lookup results | List of records with `compound_id`, `target_ids`, `evidence` keyed by target accession, and `evidence_basis` (`curated_reference` or `target_specific_measurements`) |
+
+| Record | Fields passed between modules |
+| --- | --- |
+| Merged candidate | `cancer_id`, `pair_id`, `target_a`, `target_b`, `discovery_pathway`, `sl_pairs`, `riptac_orientations` |
+| Target lookup result | `target_id`, `status` (`matched`, `no_match`, or `unknown`), and `matches` keyed by compound ID |
+| Degrader search report | `pairs` extends each merged candidate with `coverage`, `compound_ids_a`, `compound_ids_b`, and `dual_degraders`. `targets` maps accessions to lookup results, `compounds` maps compound IDs to compound records, and `sources` maps input names to source status records. |
+
+[Degrader search guide](degrader_search.md) · [Workflow](workflow.md#search-existing-degraders)
 
 ### Downstream and planned functions
 
@@ -100,16 +119,12 @@ The ranked report includes pool sizes, the count of orientations considered, and
 | search_sl_benchmark           | Cancer                                      | Supplementary labelled pairs                                                    |
 | search_paralog_benchmarks     | Cancer                                      | Supplementary genetic interaction records                                       |
 | assess_target_safety          | Target, optional disease                    | Component scores, screening status, genetic red flags and supporting evidence   |
-| find_degraders                | Safety-screened target                      | Existing glue and PROTAC records                                                |
-| find_dual_degraders           | Safety-screened pair                        | Existing single compounds targeting both proteins                               |
-| classify_coverage             | Individual degrader results                 | Both, one, neither or unknown                                                   |
 | search_literature             | Pair, compounds and aliases                 | Combination, conjugation and degradation literature                             |
 | classify_maturity             | Literature evidence                         | Prior research status                                                           |
 | assess_compound_availability  | Compound                                    | Known structure, supplier or reported synthesis                                 |
 | classify_candidates           | Pair evidence                               | Categories A–G (see workflow.md)                                                |
 | rank_pairs                    | Eligible candidates and evidence            | Ranked research opportunities                                                   |
 | run_screen                    | Cancer query                                | Final report with source references                                             |
-| merge_candidate_pairs         | Eligible SL pairs and RIPTAC orientations   | Unified downstream candidates                                                   |
 
 Execution order:
 
@@ -133,7 +148,7 @@ The downstream workflow places safety assessment before degrader lookup in both 
 | red_flags              | Harmful genetic associations meeting the lethal-phenotype and significance criteria                                                                      |
 | safety_status          | Concern identified, no concern identified, insufficient evidence                                                                                         |
 | coverage               | Both, one, neither, unknown                                                                                                                              |
-| modality               | Molecular glue, PROTAC, hybrid                                                                                                                           |
+| modality               | Molecular glue, PROTAC, LYTAC, AUTOTAC, ATTEC, or AUTAC in the current catalog. Compounds can carry multiple source modalities.                             |
 | availability           | Commercially available, reported synthesis, unknown                                                                                                      |
 | research_maturity      | Individual degraders only; simultaneous targeting proposed; combination tested; conjugation investigated; dual degrader validated; extensive development |
 | novelty_status         | Prior work found, no relevant work identified, insufficient search                                                                                       |
@@ -226,6 +241,7 @@ dualtarget/
   requirements.txt
   data/
     cancer_cohort_rules.tsv # Reviewed source labels used to build the cohort mapping
+    dual_target_degraders.csv # Curated dual-target evidence
     *.parquet               # Locally generated preprocessing tables
     raw/
       CRISPR_scan.xlsx
@@ -234,6 +250,7 @@ dualtarget/
   docs/
     cancer_resolution.md
     cli.md
+    degrader_search.md
     SL_pair.md
     safety_checker.md
     technical_spec.md
@@ -247,7 +264,7 @@ dualtarget/
     data_preprocess.py    # Existing inventory entry point
     adapters/
       safety.py           # Existing scanner-facing safety import
-    pipeline.py           # Planned
+    pipeline.py           # Eligible candidate merge and degrader search handoff
     schemas.py            # Planned
     cancer_resolution/    # OncoTree and DepMap model selection
       cancer.py
@@ -275,7 +292,7 @@ dualtarget/
       judge.py            # Component scoring and genetic red flags
       run_for_targetcheckup.py
       screen.py           # SL pair and RIPTAC-like anchor safety screens
-    degrader_search/      # Planned
+    degrader_search/      # Local MolGlueDB and TPDdb search
       degraders.py
     literature/           # Planned
       literature.py
