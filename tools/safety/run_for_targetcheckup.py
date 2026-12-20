@@ -183,6 +183,7 @@ def _base_output(query):
         "run_at": _now(),
         "evidence": [],
         "caveats": [],
+        **judge.target_score_details({}),
     }
 
 
@@ -525,8 +526,59 @@ def _run(query):
             "Red flags require p-values."
         )
 
+    additional, phewas_reports = [], {}
+    extra_ids = []
+    phewas_config = query.get("phewas")
+    # Make large or network-dependent supplemental lookups opt-in.
+    if phewas_config is not None:
+        if __package__:
+            from .phewas import collect_associations
+        else:
+            # The legacy script entry point has no package context.
+            sys.path.insert(0, str(REPO))
+            from tools.safety.phewas import collect_associations
+
+        additional, phewas_reports = collect_associations(
+            target, phewas_config
+        )
+        for source, report in phewas_reports.items():
+            if report["status"] in {"error", "partial"}:
+                errors.append(
+                    f"{source} PheWAS lookup failed: {report['message']}"
+                )
+        for row in additional:
+            scoring = row["scoring"] or {}
+            adverse = scoring.get("score", 0) > 0
+            if not adverse and not judge.reassuring_phewas(row):
+                continue
+            if adverse:
+                claim = f"Adverse burden association for {row['phenotype']}."
+                value = scoring["score"]
+            else:
+                claim = f"Upper 95% odds ratio bound for {row['phenotype']}."
+                value = row["odds_ratio_ci_upper"]
+            evidence_id = _add_evidence(
+                evidence,
+                claim=claim,
+                value=value,
+                direction="neg" if adverse else "neutral",
+                counts_toward="safety" if adverse else "none",
+                database=row["source"],
+                version=row["cohort"]["release"],
+                url=row["source_url"],
+                query=f"{symbol}/{row['source_phenotype_id']}/{row['model']}",
+                retrieved_at=row["retrieved_at"],
+            )
+            row["evidence_ids"] = [evidence_id]
+            extra_ids.append(evidence_id)
+
     items = {
-        "phewas": judge.item_phewas(associations, manual_genetic, disease),
+        "phewas": judge.item_phewas(
+            associations, manual_genetic, disease, additional=additional,
+            organ_penalties=(phewas_config or {}).get(
+                "organ_penalties", judge.ORGAN_PENALTIES
+            ),
+        ),
         "lof": judge.item_lof(constraint),
         "expression": judge.item_expression(hpa),
         "knockout": judge.item_knockout(mouse_rows),
@@ -538,11 +590,7 @@ def _run(query):
             "evidence_ids": [],
         }
     if burden_failed:
-        items["phewas"] = {
-            "status": "error",
-            "points": None,
-            "evidence_ids": [],
-        }
+        items["phewas"]["status"] = "error"
     if hpa_failed:
         items["expression"] = {
             "status": "error",
@@ -557,16 +605,31 @@ def _run(query):
         }
 
     if items["phewas"]["status"] == "error":
-        items["phewas"]["evidence_ids"] = manual_ids
+        items["phewas"]["evidence_ids"] = manual_ids + extra_ids
     else:
         items["phewas"]["evidence_ids"] = (
             [burden_id] if burden_id else []
-        ) + manual_ids
+        ) + manual_ids + extra_ids
     items["lof"]["evidence_ids"] = [gnomad_id] if gnomad_id else []
     items["expression"]["evidence_ids"] = [hpa_id] if hpa_id else []
     items["knockout"]["evidence_ids"] = [mouse_id] if mouse_id else []
     flags = judge.red_flags(associations, manual_genetic)
+    # External sources need directional, scored pLoF/PTV evidence to flag.
+    external_flags = [
+        {
+            "disease_id": row["phenotype_id"],
+            "p_value": row["p_value"],
+            "direction": "loss_increases_risk",
+            "evidence_ids": row["evidence_ids"],
+        }
+        for row in additional
+        if row["variant_class"] == "plof" and row["severity"] == "lethal"
+        and (row["scoring"] or {}).get("score", 0) > 0
+    ]
+    if not flags:
+        flags = judge.red_flags(external_flags, [])
     output["a3_items"] = items
+    output.update(judge.target_score_details(items))
     output["red_flags"] = flags
     output["rule_basis"] = judge.RULE_BASIS
     output["findings"] = {
@@ -576,6 +639,9 @@ def _run(query):
         "expression": hpa,
         "mouse_phenotypes": mouse_rows,
     }
+    if query.get("phewas") is not None:
+        output["findings"]["supplemental_phewas"] = additional
+        output["phewas_sources"] = phewas_reports
     if errors:
         output["status"] = "error"
         caveats.extend(errors)

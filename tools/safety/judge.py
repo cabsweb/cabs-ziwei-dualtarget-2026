@@ -6,16 +6,16 @@ The thresholds derive from the October 2026 draft handoff. See
 
 import re
 
-RULE_BASIS = "baowen-v1.0-draft"
+RULE_BASIS = "baowen-v1.1-draft"
 
 A3_POINTS = {
-    "phewas": 8,
     "lof": 3,
     "expression": 3,
     "knockout": 3,
 }
 
-PHEWAS_DEDUCT_PER_ORGAN = 4
+ORGAN_PENALTIES = ((1, 2.5), (2, 5.0))
+REASSURING_OR_UPPER = 1.5
 CONTRADICTED_SIGNAL_DEDUCTS = False
 PHEWAS_P = None
 TA_NOT_ORGAN = ("EFO_0000651", "OTAR_0000018")
@@ -42,6 +42,73 @@ LETHAL_PHENOTYPES = {
     "EFO_0004278": "sudden cardiac arrest",
 }
 RED_FLAG_P = 5e-8
+
+
+def target_score_details(items: dict) -> dict:
+    """Normalize available baseline components and apply the PheWAS penalty.
+
+    Parameters
+    ----------
+    items : dict
+        The `a3_items` component results from run_for_targetcheckup.run().
+
+    Returns
+    -------
+    dict
+        Baseline and final scores on a 0–10 scale, the penalty on that
+        scale, and coverage. Scores are None when no baseline is available.
+
+    Examples
+    --------
+    >>> result = target_score_details({
+    ...     "lof": {"status": "ok", "points": 3},
+    ...     "phewas": {"penalty": 2.5},
+    ... })
+    >>> {key: result[key] for key in ("baseline_score", "safety_score")}
+    {'baseline_score': 10.0, 'safety_score': 7.5}
+    """
+    # Use the maximum for each available baseline component.
+    available = {
+        name: items[name]["points"] for name in A3_POINTS
+        if items.get(name, {}).get("status") == "ok"
+        and items[name].get("points") is not None
+    }
+    penalty = items.get("phewas", {}).get("penalty", 0.0)
+    baseline = final = None
+    if available:
+        maximum = sum(A3_POINTS[name] for name in available)
+        raw_baseline = 10 * sum(available.values()) / maximum
+        baseline = round(raw_baseline, 2)
+        final = round(max(0.0, raw_baseline - penalty), 2)
+    return {
+        "baseline_score": baseline,
+        "phewas_penalty": penalty,
+        "safety_score": final,
+        "baseline_component_count": len(available),
+    }
+
+
+def target_safety_score(items: dict) -> float | None:
+    """Return the final target score from the assembled components.
+
+    Parameters
+    ----------
+    items : dict
+        The `a3_items` results from run_for_targetcheckup.run().
+
+    Returns
+    -------
+    float or None
+        Final safety score on a 0–10 scale.
+
+    Examples
+    --------
+    >>> target_safety_score({"lof": {"status": "ok", "points": 3}})
+    10.0
+    """
+    return target_score_details(items)["safety_score"]
+
+
 def _organ_name(row):
     """Return the first organ-like therapeutic area of an association.
 
@@ -62,8 +129,45 @@ def _organ_name(row):
     return None
 
 
-def item_phewas(associations, manual_rows, query_disease):
-    """Score the minimal PheWAS (burden data + manual literature rows).
+def reassuring_phewas(row):
+    """Check whether a QC-passing LoF test bounds the adverse odds ratio.
+
+    Parameters
+    ----------
+    row : dict
+        Normalized supplemental result from phewas.normalize_association().
+
+    Returns
+    -------
+    bool
+        True for a mapped pLoF/PTV test with a valid upper 95% OR bound
+        below the risk threshold and no qualifying adverse signal in the row.
+
+    Examples
+    --------
+    >>> reassuring_phewas({"phenotype_id": "EFO_0000571", "qc_status": "pass",
+    ...     "variant_class": "plof", "odds_ratio": 1.0, "p_value": 0.9,
+    ...     "odds_ratio_ci_upper": 1.2})
+    True
+    """
+    # Only a bound on the adverse odds-ratio scale can establish precision.
+    upper = row.get("odds_ratio_ci_upper")
+    odds = row.get("odds_ratio")
+    p = row.get("p_value")
+    return (
+        bool(row.get("phenotype_id")) and row.get("qc_status") == "pass"
+        and row.get("variant_class") == "plof"
+        and row.get("adverse_direction") in (None, "increase")
+        and (row.get("scoring") or {}).get("score", 0) <= 0
+        and p is not None and 0 < p <= 1
+        and odds is not None and upper is not None
+        and 0 < odds <= upper < REASSURING_OR_UPPER
+    )
+
+
+def item_phewas(associations, manual_rows, query_disease, additional=(), *,
+                organ_penalties=ORGAN_PENALTIES):
+    """Classify phenome-wide evidence and calculate the organ penalty.
 
     Parameters
     ----------
@@ -72,24 +176,62 @@ def item_phewas(associations, manual_rows, query_disease):
     manual_rows : list of dict
         Verified rows from ``genetic_safety_manual.csv``.
     query_disease : dict
-        Query disease object; its own id is not deducted.
+        Query disease object whose own ID is omitted from the penalty.
+    additional : iterable of dict, optional
+        Normalized records from phewas.collect_associations().
+    organ_penalties : sequence of pairs, optional
+        Ascending minimum organ counts and nondecreasing deductions on the
+        0–10 scale, from the query's `phewas.organ_penalties` option.
 
     Returns
     -------
     dict
-        ``{status, points, evidence_ids}``. Four points are deducted per
-        organ system with a "target loss raises risk" signal, floored at 0.
-        No rows at all → ``empty``.
+        Evidence state for each phenotype, distinct affected organ systems,
+        and the configured penalty. `points` is null for this component.
+
+    Examples
+    --------
+    >>> item_phewas([], [], None)["evidence_state"]
+    'insufficient'
     """
+    # Check tier order so each affected-organ count has one deduction.
+    if not isinstance(organ_penalties, (list, tuple)):
+        raise ValueError("PheWAS organ_penalties must be a sequence of tiers.")
+    last_count, last_penalty = 0, 0.0
+    for tier in organ_penalties:
+        if not isinstance(tier, (list, tuple)) or len(tier) != 2:
+            raise ValueError(
+                "Each PheWAS tier needs an organ count and penalty."
+            )
+        count, penalty = tier
+        if (
+            type(count) is not int or count <= last_count
+            or type(penalty) not in (float, int)
+            or not last_penalty <= penalty <= 10
+        ):
+            raise ValueError(
+                "PheWAS tier counts must strictly increase and penalties "
+                "must be nondecreasing between 0 and 10."
+            )
+        last_count, last_penalty = count, penalty
+
     rows = list(associations or []) + list(manual_rows or [])
-    if not rows:
-        return {"status": "empty", "points": None, "evidence_ids": []}
     disease_id = (query_disease or {}).get("id")
     organs = set()
+    harmful = set()
+    reassuring = set()
+    assessed = set()
+    covered_phenotypes = set()
+
+    # Legacy burden and curated records retain their eligibility rules.
     for row in rows:
-        if not _is_harmful(row):
+        ids = _disease_ids(row.get("disease_id"))
+        if disease_id and disease_id in ids:
             continue
-        if disease_id and disease_id in _disease_ids(row.get("disease_id")):
+        label = row.get("disease_name") or row.get("phenotype")
+        keys = ids or ([label] if label else [])
+        assessed.update(keys)
+        if not _is_harmful(row):
             continue
         if row.get("contradicted_by") and not CONTRADICTED_SIGNAL_DEDUCTS:
             continue
@@ -98,14 +240,57 @@ def item_phewas(associations, manual_rows, query_disease):
             p_value is None or p_value >= PHEWAS_P
         ):
             continue
+        harmful.update(keys)
         organ = _organ_name(row)
         if organ:
-            organs.add(organ)
-    points = max(
-        0,
-        A3_POINTS["phewas"] - PHEWAS_DEDUCT_PER_ORGAN * len(organs),
+            organs.add(organ.casefold().removesuffix(" disease"))
+            covered_phenotypes.update(ids)
+
+    # Keep one organ contribution across models and cohorts. Existing
+    # burden/curated organ mappings take precedence for the same phenotype.
+    for row in additional:
+        phenotype_id = row.get("phenotype_id")
+        if disease_id and phenotype_id == disease_id:
+            continue
+        key = phenotype_id
+        if not key and row.get("source_phenotype_id"):
+            key = f"{row['source']}:{row['source_phenotype_id']}"
+        if key:
+            assessed.add(key)
+        score = (row.get("scoring") or {}).get("score", 0)
+        organ = row.get("organ")
+        if score > 0:
+            if key:
+                harmful.add(key)
+            if organ and phenotype_id not in covered_phenotypes:
+                organs.add(organ.casefold().removesuffix(" disease"))
+                if phenotype_id:
+                    covered_phenotypes.add(phenotype_id)
+        elif reassuring_phewas(row):
+            reassuring.add(phenotype_id)
+
+    # Harmful findings take precedence for a phenotype across data sources.
+    states = {
+        key: "harmful" if key in harmful else
+        "reassuring" if key in reassuring else "insufficient"
+        for key in sorted(assessed)
+    }
+    evidence_state = (
+        "harmful" if harmful or organs else
+        "reassuring" if reassuring else "insufficient"
     )
-    return {"status": "ok", "points": points, "evidence_ids": []}
+    count = len(organs)
+    penalty = max((value for minimum, value in organ_penalties
+                   if minimum <= count), default=0.0)
+    return {
+        "status": "empty" if evidence_state == "insufficient" else "ok",
+        "points": None,
+        "evidence_state": evidence_state,
+        "phenotype_evidence": states,
+        "affected_organs": sorted(organs),
+        "penalty": penalty,
+        "evidence_ids": [],
+    }
 
 
 def item_lof(gnomad_row):
