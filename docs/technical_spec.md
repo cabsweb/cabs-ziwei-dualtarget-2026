@@ -112,6 +112,15 @@ The ranked report includes pool sizes, the count of orientations considered, and
 
 [Degrader search guide](degrader_search.md) · [Workflow](workflow.md#search-existing-degraders)
 
+### Implemented conjugation literature search
+
+| Module and function | Input | Output |
+| --- | --- | --- |
+| [`tools/pipeline.py`](../tools/pipeline.py) · `search_candidate_literature(degrader_report, ...)` | Report returned by `search_candidate_degraders()` | Searches pairs with `coverage == "both"` through the literature module. |
+| [`tools/literature/literature.py`](../tools/literature/literature.py) · `search_literature(degrader_report, ...)` | Degrader report, optional pair and result limits, compound-keyed SMARTS overrides, and optional HTTP session | JSON-compatible report with the eligible and searched counts and `pairs` containing publication evidence, reaction references, and query status. |
+
+[Literature search guide](literature_search.md)
+
 ### Downstream and planned functions
 
 | Function                      | Input                                       | Output                                                                          |
@@ -119,7 +128,6 @@ The ranked report includes pool sizes, the count of orientations considered, and
 | search_sl_benchmark           | Cancer                                      | Supplementary labelled pairs                                                    |
 | search_paralog_benchmarks     | Cancer                                      | Supplementary genetic interaction records                                       |
 | assess_target_safety          | Target, optional disease                    | Component scores, screening status, genetic red flags and supporting evidence   |
-| search_literature             | Pair, compounds and aliases                 | Combination, conjugation and degradation literature                             |
 | classify_maturity             | Literature evidence                         | Prior research status                                                           |
 | assess_compound_availability  | Compound                                    | Known structure, supplier or reported synthesis                                 |
 | classify_candidates           | Pair evidence                               | Categories A–G (see workflow.md)                                                |
@@ -251,6 +259,7 @@ dualtarget/
     cancer_resolution.md
     cli.md
     degrader_search.md
+    literature_search.md
     SL_pair.md
     safety_checker.md
     technical_spec.md
@@ -264,7 +273,7 @@ dualtarget/
     data_preprocess.py    # Existing inventory entry point
     adapters/
       safety.py           # Existing scanner-facing safety import
-    pipeline.py           # Eligible candidate merge and degrader search handoff
+    pipeline.py           # Eligible candidate merge, degrader search, and literature entry
     schemas.py            # Planned
     cancer_resolution/    # OncoTree and DepMap model selection
       cancer.py
@@ -294,7 +303,7 @@ dualtarget/
       screen.py           # SL pair and RIPTAC-like anchor safety screens
     degrader_search/      # Local MolGlueDB and TPDdb search
       degraders.py
-    literature/           # Planned
+    literature/           # Conjugation literature and reaction precedents
       literature.py
     ranking/              # Planned
       scoring.py
@@ -325,6 +334,9 @@ dualtarget/
     riptac/
       __init__.py
       test_candidates.py
+    literature/
+      __init__.py
+      test_literature.py
     fixtures/             # Planned
   tmp/
     AGENTS.md             # Local agent rules alongside temporary scripts

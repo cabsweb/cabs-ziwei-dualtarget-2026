@@ -89,7 +89,11 @@ Group eligible SL pairs and RIPTAC-like orientations by cancer and unordered Uni
 
 ### Search existing degraders
 
-Search local MolGlueDB and TPDdb exports and the [curated dual-target table][../data/dual_target_degraders.csv] for both proteins in each eligible pair. Report per-target compound matches, pair coverage, and evidence for any shared degrader. Fully covered pairs feed the planned literature review. [Degrader search guide](degrader_search.md)
+Search local MolGlueDB and TPDdb exports and the [curated dual-target table](../data/dual_target_degraders.csv) for both proteins in each eligible pair. Report per-target compound matches, pair coverage, and evidence for any shared degrader. [Degrader search guide](degrader_search.md)
+
+### Search degrader conjugation literature
+
+Use only pairs with coverage for both targets. Extract its chemical structure by SMILE or InChIKey and search in EuroPMC, google patents, and open reaction database. Keep original papers and patents with linked passages describing a conjugation reaction. Use reviews to find primary citations and query documented reactions by precursor structure or product motifs. [Literature search guide](literature_search.md)
 
 ## Proposed score system
 

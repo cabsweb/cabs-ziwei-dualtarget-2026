@@ -6,6 +6,7 @@ from .degrader_search.degraders import (
     find_dual_degraders,
     load_degrader_catalog,
 )
+from .literature.literature import search_literature as search_candidate_literature
 
 
 def merge_candidate_pairs(eligible_pairs, eligible_orientations):
