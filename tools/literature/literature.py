@@ -16,6 +16,8 @@ import requests
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 PUBCHEM = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound"
 ORD = "https://open-reaction-database.org"
+USPTO = "USPTO via ORD"
+SURECHEMBL = "https://www.surechembl.org/api/search"
 DOI = re.compile(r"10\.\d{4,9}/[^\s\"<>?#]+", re.I)
 PATENT_NUMBER = re.compile(
     r"\b(?:WO|US|EP|CN|JP|KR|GB|CA|AU|DE)[ -]?\d{6,13}[ -]?[A-Z]\d?"
@@ -520,7 +522,68 @@ class _Sources:
         except (KeyError, TypeError, ValueError) as error:
             return {**report, "status": "error", "message": str(error)}, []
 
-    def reactions(self, precursor, patterns, compound_ids):
+    def international_patents(self, smiles):
+        """Find European and international patent leads for a structure.
+
+        Parameters
+        ----------
+        smiles : str
+            Compound SMILES selected by _review_pair(), including PubChem fallback.
+
+        Returns
+        -------
+        tuple
+            Example: ({"source": "SureChEMBL", "status": "ok"},
+            ["WO2022093742A1"]).
+        """
+        report, structures = self.request(
+            "SureChEMBL", "POST", f"{SURECHEMBL}/structure",
+            json={"struct": smiles, "struct_search_type": "substructure",
+                  "page": 1, "items_per_page": self.limit},
+        )
+        report = {**report, "query": smiles, "authorities": ["EP", "WO"]}
+        if structures is None:
+            return report, []
+        # Validate the response shape before treating it as a negative search.
+        if not isinstance(structures, dict) or not isinstance(
+            structures.get("chemical_ids"), list
+        ) or type(structures.get("total")) is not int:
+            return {**report, "status": "error", "message": "Invalid structure result"}, []
+        ids = structures["chemical_ids"]
+        if not ids:
+            status = "partial" if structures["total"] else "empty"
+            return {**report, "status": status, "returned_count": 0}, []
+
+        # Overfetch one bounded document page because this endpoint mixes
+        # publication authorities. Track the window even if no EP/WO hit survives.
+        documents_report, documents = self.request(
+            "SureChEMBL", "GET", f"{SURECHEMBL}/documents_for_structures",
+            params={"chemicalIds": ids, "page": 1,
+                    "itemsPerPage": min(100, max(20, 2 * self.limit))},
+        )
+        report = {**report, **documents_report}
+        if documents is None:
+            return report, []
+        if not isinstance(documents, dict) or not isinstance(
+            documents.get("docs"), list
+        ) or type(documents.get("numFound")) is not int:
+            return {**report, "status": "error", "message": "Invalid document result"}, []
+        numbers = {}
+        for document in documents["docs"]:
+            if not isinstance(document, dict) or not isinstance(document.get("ucid"), str):
+                return {**report, "status": "error", "message": "Missing publication ID"}, []
+            number = _patent_number(document["ucid"])
+            if number and number.startswith(("EP", "WO")):
+                numbers[number] = None
+        capped = (structures["total"] > len(ids)
+                  or documents["numFound"] > len(documents["docs"])
+                  or len(numbers) > self.limit)
+        hits = list(numbers)[:self.limit]
+        status = "partial" if capped else ("ok" if hits else "empty")
+        return {**report, "status": status, "returned_count": len(hits),
+                "patent_numbers": hits}, hits
+
+    def reactions(self, precursor, patterns, compound_ids, *, uspto=False):
         """Search documented reaction products and retain identifiers for review.
 
         Parameters
@@ -531,6 +594,8 @@ class _Sources:
             Product motifs supported by a selected compound or explicit SMARTS.
         compound_ids : list of str
             Degrader report compound IDs represented by the motifs.
+        uspto : bool, optional
+            Restrict to US patent provenance and retrieve the patent number.
 
         Returns
         -------
@@ -539,29 +604,65 @@ class _Sources:
             [{"reaction_id": "ord-example", "compound_ids": ["smiles:CC"]}]).
         """
         where = _reaction_clause(precursor, patterns)
+        query = {"where": where, "limit": self.limit + 1}
+        source = "ORD"
+        if uspto:
+            # Search the patent subset before applying the limit. A broad ORD
+            # search could otherwise fill the result window with other records.
+            source = USPTO
+            query["where"] = {"op": "and", "clauses": [
+                {"op": "starts_with", "path": "provenance.patent",
+                 "value": {"literal": "US"}},
+                where,
+            ]}
+            query["aggregate"] = {
+                "group_by": ["reaction_id", "provenance.patent"],
+                "measures": [{"fn": "count", "name": "count"}],
+            }
         report, payload = self.request(
-            "ORD", "POST", f"{ORD}/api/search",
-            json={"query": {"where": where, "limit": self.limit}},
+            source, "POST", f"{ORD}/api/search", json={"query": query},
         )
         basis = "exact_reactant_retained_motif" if precursor else "two_product_motifs"
         report = {**report, "compound_ids": compound_ids,
-                  "match_basis": basis, "query": where}
+                  "match_basis": basis, "query": query["where"]}
         if payload is None:
             return report, []
-        identifiers = payload.get("reaction_ids") if isinstance(payload, dict) else None
-        if not isinstance(identifiers, list) or any(
-            not isinstance(identifier, str) for identifier in identifiers
-        ):
-            return {**report, "status": "error", "message": "Invalid ORD result"}, []
-        report["status"] = (
-            "partial" if payload.get("truncated") else ("ok" if identifiers else "empty")
-        )
-        return {**report, "returned_count": len(identifiers)}, [
-            {"reaction_id": identifier, "match_basis": basis,
-             "compound_ids": compound_ids,
-             "source_url": f"{ORD}/client/id/{quote(identifier, safe='')}"}
-            for identifier in identifiers
-        ]
+
+        # Preserve the ORD record link and attach a primary patent link for
+        # patent matches. ORD pads some older grant numbers with leading zeros.
+        try:
+            if uspto:
+                if payload["columns"] != ["reaction_id", "provenance.patent", "count"]:
+                    raise ValueError("Unexpected patent search columns")
+                entries = [(identifier, patent) for identifier, patent, _ in payload["rows"]]
+            else:
+                identifiers = payload["reaction_ids"]
+                if not isinstance(identifiers, list):
+                    raise ValueError("Expected a list of reaction IDs")
+                entries = [(identifier, None) for identifier in identifiers]
+            rows = []
+            for identifier, patent in entries:
+                row = {
+                    "reaction_id": identifier, "match_basis": basis,
+                    "compound_ids": compound_ids, "source": source,
+                    "source_url": f"{ORD}/client/id/{quote(identifier, safe='')}",
+                }
+                if uspto:
+                    number = re.fullmatch(r"US0*(\d+)([A-Z]\d?)?", patent)
+                    if not number:
+                        raise ValueError("Invalid US patent number")
+                    row["patent_number"] = f"US{number[1]}{number[2] or ''}"
+                    row["patent_url"] = (
+                        f"https://patents.google.com/patent/{row['patent_number']}/en"
+                    )
+                rows.append(row)
+        except (KeyError, TypeError, ValueError) as error:
+            return {**report, "status": "error", "message": str(error)}, []
+        status = "ok" if rows else "empty"
+        if payload.get("truncated") or len(rows) > self.limit:
+            status = "partial"
+        rows = rows[:self.limit]
+        return {**report, "status": status, "returned_count": len(rows)}, rows
 
 
 def _passages(article, target_terms, selected, compound_names, sources, *, read_full_text):
@@ -816,9 +917,23 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
             number = _patent_number(article.get("id"))
             if number:
                 patents[number] = article
+    # Route open structure-derived leads through the same passage review.
+    patent_origins = {number: ["original_patent"] for number in patents}
+    for key in selected_ids:
+        if not structures[key]:
+            reports.append({"source": "SureChEMBL", "status": "unavailable",
+                            "compound_id": key})
+            continue
+        report, numbers = sources.international_patents(structures[key])
+        reports.append({**report, "compound_id": key})
+        for number in numbers:
+            patents.setdefault(number, None)
+            origins = patent_origins.setdefault(number, [])
+            if "SureChEMBL" not in origins:
+                origins.append("SureChEMBL")
     for number, article in patents.items():
         query = f"patent:{number}"
-        query_plan[query] = ["original_patent"]
+        query_plan[query] = patent_origins[number]
         patent_record = {**(article or {}), "source": "PAT", "id": number,
                          "patent_number": number}
         _collect_publication(index, records, patent_record, query)
@@ -887,32 +1002,39 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
     # needed to verify attachment details and experimental relevance.
     motifs = {key: scaffold_smarts.get(key) or structures[key]
               for key in selected_ids}
-    reactions = []
+    reaction_queries = []
     for first in selected[0]:
         for second in selected[1]:
-            if not motifs[first] or not motifs[second]\
-                    or motifs[first] == motifs[second]:
+            if not motifs[first] or not motifs[second] or motifs[first] == motifs[second]:
                 continue
-            report, rows = sources.reactions([], [motifs[first], 
-                                                  motifs[second]], 
-                                             [first, second])
-            reports.append(report)
-            reactions.extend(rows)
+            reaction_queries.append(([], [motifs[first], motifs[second]], [first, second]))
     for key in selected_ids:
         if structures[key] and motifs[key]:
-            report, rows = sources.reactions([structures[key]], [motifs[key]], [key])
+            reaction_queries.append(([structures[key]], [motifs[key]], [key]))
+        else:
+            for source in ("ORD", USPTO):
+                reports.append({"source": source, "status": "unavailable", "compound_ids": [key]})
+
+    reactions = []
+    for query in reaction_queries:
+        for uspto in (False, True):
+            report, rows = sources.reactions(*query, uspto=uspto)
             reports.append(report)
             reactions.extend(rows)
-        else:
-            reports.append({"source": "ORD", "status": "unavailable", "compound_ids": [key]})
 
     # Share one reaction record across matching queries and keep each basis.
     reactions_by_id = {}
     for reaction in reactions:
         identifier = reaction["reaction_id"]
         item = reactions_by_id.setdefault(identifier, {
-            "reaction_id": identifier, "source_url": reaction["source_url"], "matches": [],
+            "reaction_id": identifier, "source_url": reaction["source_url"],
+            "sources": [], "matches": [],
         })
+        if reaction["source"] not in item["sources"]:
+            item["sources"].append(reaction["source"])
+        if "patent_number" in reaction:
+            item["patent_number"] = reaction["patent_number"]
+            item["patent_url"] = reaction["patent_url"]
         match = {"compound_ids": reaction["compound_ids"], "match_basis": reaction["match_basis"]}
         if match not in item["matches"]:
             item["matches"].append(match)

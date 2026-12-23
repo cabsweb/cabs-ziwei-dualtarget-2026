@@ -25,7 +25,7 @@ python -m tools.literature.literature \
   --pair-limit 5 --compound-limit 2 --result-limit 10
 ```
 
-The module uses the existing `requests` dependency. It needs network access to Europe PMC, PubChem, and the Open Reaction Database. Omit `pair_limit` to search all fully covered pairs. `result_limit` caps the results retrieved per query, and `remaining_fully_covered_count` records the pairs outside a bounded run.
+The module uses the existing `requests` dependency. It needs network access to Europe PMC, PubChem, the Open Reaction Database, SureChEMBL, and Google Patents. Omit `pair_limit` to search all fully covered pairs. `result_limit` caps the results kept per query, and `remaining_fully_covered_count` records the pairs outside a bounded run.
 
 ## Search strategy
 
@@ -34,7 +34,8 @@ The module uses the existing `requests` dependency. It needs network access to E
 | Select compounds | Start with shared dual-degrader hits, then favor curated records and compounds with structures. Select up to two per target by default. | Selected IDs and the number of available compound matches for each target. |
 | Resolve structures | Query PubChem by InChIKey or SMILES to recover exact identity, names, or a missing structure. Use the local record and retain the lookup status. | PubChem identity records keyed by compound ID. |
 | Search primary sources | Query Europe PMC using target and compound names with conjugation and linker terms. Look up up to three references per selected compound and target. Follow a bounded set of relevant references from reviews. Retrieve numbered patent descriptions when compound records or search results supply a patent identifier. | Original articles and patents with a linked passage describing a chemical reaction. |
-| Search published reactions | Query ORD by motifs present in the same product. For individual degraders, combine an exact input reactant match with a product motif match and exclude records returning the unchanged reactant as a product. | Reaction identifiers and record links, with compound IDs and the type of structural match. |
+| Search published reactions | Query the full ORD corpus and run a separate search restricted to US patent provenance. Both searches require the motifs to occur in the same product. For individual degraders, also require an exact input reactant match and exclude records returning the unchanged reactant as a product. | Reaction identifiers, compound IDs, match types, and primary patent links when returned by the patent search. |
+| Find European and international patents | Search SureChEMBL by substructure using the selected compound SMILES and inspect the original descriptions of returned `EP` and `WO` publications. Deduplicate by publication number before fetching the description. | Patent numbers in the query report and a publication entry for each patent with a qualifying reaction passage. |
 
 The publication search starts without a cancer filter. An experiment in a different model can still provide an attachment-site precedent. Reviews supply citations for one search pass and are excluded from `publications`. The module inspects abstracts, up to five accessible full-text XML articles per pair, and publicly available patent descriptions. A qualifying passage must describe a reported chemical transformation and mention a selected compound or both targets. Each retained passage links to the source and carries any attachment-site, linker, and degradation-activity cues. Proposed reactions and keyword-only hits are excluded.
 
@@ -47,7 +48,9 @@ By default, the compound's SMILES supplies the product pattern. ORD evaluates th
 | `two_product_motifs` | Both patterns matched one recorded product. Their atom matches may overlap. Review the reaction structure to confirm the attachment and that the two components were chemically joined. |
 | `exact_reactant_retained_motif` | A reported reactant matches the selected degrader and a product contains the selected motif. Review the record to identify whether the transformation offers a relevant attachment precedent. |
 
-The search returns reactions already recorded in ORD. Chemical evidence and degradation assay evidence remain traceable to their separate sources. [PubChem PUG REST](https://pubchem.ncbi.nlm.nih.gov/pug_rest/PUG_REST.html) · [Europe PMC REST](https://europepmc.org/RestfulWebService) · [ORD structure search](https://open-reaction-database.org/search)
+The USPTO search uses the hosted ORD corpus, which includes the USPTO grant datasets for 1976–2016. The full-corpus and US-patent searches each have their own result limit. A reaction found by both searches appears once by ORD ID. Patent links accompany structural leads for review. The publication evidence filter still requires a linked reaction passage in the article or patent. [ORD structure search](https://open-reaction-database.org/search) · [ORD dataset inventory](https://github.com/Open-Reaction-Database/ord-data#retired-dataset-ids)
+
+SureChEMBL associates structures with patent documents. The module filters a bounded page of results for `EP` and `WO` and marks capped searches as `partial`. A structure hit leads to document review. It enters `publications` only if the original patent description supplies a qualifying reaction passage. The SMARTS override applies to ORD queries. [SureChEMBL REST API](https://www.surechembl.org/api/docs)
 
 ## Output and verification
 
@@ -57,7 +60,7 @@ The search returns reactions already recorded in ORD. Chemical evidence and degr
 | `pairs[].queries` | Per-source request status, search input, count where available, and any validation or service error. A capped result is marked `partial`. |
 | `pairs[].publications` | Original article or patent IDs, citations, query provenance, and at least one linked reaction passage. |
 | `pairs[].publication_exclusions` | Counts of reviews, other publication types, and records without a qualifying reaction passage. |
-| `pairs[].reactions` | ORD reaction links and matched compounds, grouped by reaction ID. |
+| `pairs[].reactions` | ORD reaction links, matched compounds, and contributing sources, grouped by reaction ID. US patent matches also include `patent_number` and `patent_url`. |
 | `pairs[].search_status` and `literature_status` | Retrieval completeness and the literature review state. A completed search with no relevant work identified has a distinct label from an incomplete search. |
 
 The offline suite checks gating, identifier deduplication, review citation expansion, patent paragraph links, reaction-passage filtering, source errors, and same-product matching.

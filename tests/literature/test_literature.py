@@ -9,7 +9,7 @@ from tools.pipeline import search_candidate_literature
 
 
 class LiteratureSearchTest(TestCase):
-    """Exercise the same three source contracts used by the pipeline."""
+    """Exercise the source contracts used by the pipeline."""
 
     def setUp(self):
         """Create a fully covered pair and a second pair outside the gate."""
@@ -42,10 +42,18 @@ class LiteratureSearchTest(TestCase):
             response.json.return_value = {"PropertyTable": {"Properties": [
                 {"CID": 12, "Title": "Public synonym"},
             ]}}
+        elif "surechembl.org" in url:
+            response.json.return_value = {"chemical_ids": [], "total": 0}
         elif "reaction-database" in url:
-            response.json.return_value = {
-                "kind": "reactions", "reaction_ids": ["ord-reaction"], "truncated": False,
-            }
+            if "aggregate" in options["json"]["query"]:
+                response.json.return_value = {
+                    "kind": "table", "columns": ["reaction_id", "provenance.patent", "count"],
+                    "rows": [["ord-reaction", "US06756374B2", 1]], "truncated": False,
+                }
+            else:
+                response.json.return_value = {
+                    "kind": "reactions", "reaction_ids": ["ord-reaction"], "truncated": False,
+                }
         elif url.endswith("fullTextXML"):
             response.text = (
                 "<article><body><p>CompoundOne was conjugated through a linker "
@@ -92,6 +100,9 @@ class LiteratureSearchTest(TestCase):
         reaction, = pair["reactions"]
         self.assertEqual(reaction["reaction_id"], "ord-reaction")
         self.assertEqual(len(reaction["matches"]), 3)
+        self.assertEqual(reaction["sources"], ["ORD", "USPTO via ORD"])
+        self.assertEqual(reaction["patent_number"], "US6756374B2")
+        self.assertEqual(reaction["patent_url"], "https://patents.google.com/patent/US6756374B2/en")
         product_query = next(
             call[2]["json"]["query"]["where"]
             for call in self.calls if "reaction-database" in call[1]
@@ -102,6 +113,31 @@ class LiteratureSearchTest(TestCase):
             ["[#6][#8]", "CCN"],
         )
         self.assertEqual(pair["search_status"], "complete")
+
+    def test_patent_search_is_filtered_and_capped_independently(self):
+        """Retain a patent result outside the ORD window and report the cap."""
+        session = Mock()
+
+        def capped_request(method, url, **options):
+            response = self.request(method, url, **options)
+            if "reaction-database" in url and "aggregate" in options["json"]["query"]:
+                response.json.return_value["rows"] = [
+                    ["patent-only", "US06756374B2", 1], ["past-limit", "US06756382B2", 1],
+                ]
+            return response
+
+        session.request.side_effect = capped_request
+        pair, = search_candidate_literature(self.report, session=session, result_limit=1)["pairs"]
+        self.assertEqual([row["reaction_id"] for row in pair["reactions"]],
+                         ["ord-reaction", "patent-only"])
+        query = next(row for row in pair["queries"] if row["source"] == "USPTO via ORD")
+        self.assertEqual(query["status"], "partial")
+        self.assertEqual(query["returned_count"], 1)
+        patent_filter, structural_filter = query["query"]["clauses"]
+        self.assertEqual(patent_filter, {
+            "op": "starts_with", "path": "provenance.patent", "value": {"literal": "US"},
+        })
+        self.assertEqual(structural_filter["path"], "outcomes.products")
 
     def test_missing_coverage_performs_no_requests(self):
         """Return empty results for reports outside the coverage gate."""
@@ -199,3 +235,44 @@ class LiteratureSearchTest(TestCase):
         patent, = [row for row in pair["publications"] if row["publication_kind"] == "patent"]
         self.assertEqual(patent["publication_id"], "WO2022093742A1")
         self.assertTrue(patent["passages"][0]["source_url"].endswith("#p-0012"))
+
+    def test_surechembl_leads_require_a_reaction_passage(self):
+        """Review EP and WO leads once and keep only supported reaction evidence."""
+        session = Mock()
+
+        def patent_request(method, url, **options):
+            self.calls.append((method, url, options))
+            response = Mock()
+            if url.endswith("/search/structure"):
+                response.json.return_value = {"chemical_ids": [123], "total": 1}
+            elif url.endswith("/search/documents_for_structures"):
+                response.json.return_value = {"numFound": 99, "docs": [
+                    {"ucid": "US-8129446-B2"},
+                    {"ucid": "WO-2022093742-A1"},
+                    {"ucid": "EP-1234567-A1"},
+                    {"ucid": "EP-1234567-A1"},
+                ]}
+            elif "patents.google.com" in url:
+                passage = ("CompoundOne was coupled through a covalent linker."
+                           if "EP1234567A1" in url else "CompoundOne could be coupled.")
+                response.text = (
+                    f'<div class="description-paragraph" id="p-0012">{passage}</div>'
+                )
+            else:
+                return self.request(method, url, **options)
+            return response
+
+        session.request.side_effect = patent_request
+        pair, = search_candidate_literature(self.report, session=session)["pairs"]
+        patent, = [row for row in pair["publications"] if row["publication_kind"] == "patent"]
+        self.assertEqual(patent["publication_id"], "EP1234567A1")
+        self.assertTrue(patent["passages"][0]["source_url"].endswith("#p-0012"))
+        reviewed = [url for _, url, _ in self.calls if "patents.google.com" in url]
+        self.assertEqual(len(reviewed), 2)
+        self.assertFalse(any("US8129446B2" in url for url in reviewed))
+        leads = [row for row in pair["queries"] if row["source"] == "SureChEMBL"]
+        self.assertEqual([row["status"] for row in leads], ["partial", "partial"])
+        self.assertEqual(leads[0]["patent_numbers"], ["WO2022093742A1", "EP1234567A1"])
+        structure_requests = [options["json"] for _, url, options in self.calls
+                              if url.endswith("/search/structure")]
+        self.assertEqual([item["struct"] for item in structure_requests], ["CCO", "CCN"])

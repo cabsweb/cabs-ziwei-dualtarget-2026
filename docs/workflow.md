@@ -109,17 +109,15 @@ Use only pairs with coverage for both targets. Extract its chemical structure by
 
 ## Candidate categories
 
-| Category | Description                                                                                          |
-| -------- | ---------------------------------------------------------------------------------------------------- |
-| A        | Individual molecular glues for both targets; no established dual degrader identified                 |
-| B        | Molecular glue and PROTAC for respective targets; no established dual degrader identified            |
-| C        | Individual PROTACs for both targets; no established dual degrader identified                         |
-| D        | Prior combination or preliminary conjugation studies; no established dual degrader (may overlap A–C) |
-| E        | Existing dual-target compound; reference case                                                        |
-| F        | Degrader for only one target                                                                         |
-| G        | No degrader identified for either target                                                             |
+| Category | Description                                                                                                     |
+| -------- | --------------------------------------------------------------------------------------------------------------- |
+| A        | Individual degraders (molecular glues, PROTACs, etc.) for both targets; no established dual degrader identified |
+| B        | Prior combination or preliminary conjugation studies; no established dual degrader (may overlap A)              |
+| C        | Existing dual-target compound; reference case                                                                   |
+| D        | Degrader for only one target                                                                                    |
+| E        | No degrader identified for either target                                                                        |
 
-For A–D, report existing compounds and relevant conjugation literature. Lack of search results does not prove novelty. Availability in a database is not proof of commercial availability.
+For A–C, report existing compounds and relevant conjugation literature. Lack of search results does not prove novelty. Availability in a database is not proof of commercial availability.
 
 ## Databases and access requirements
 
