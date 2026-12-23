@@ -1,17 +1,17 @@
 # Degrader conjugation literature search
 
-The literature stage retrieves published conjugation strategies and structure-based reaction precedents for pairs with degrader coverage for both proteins. It returns evidence for review before the planned maturity assessment and candidate ranking. [Workflow](workflow.md#search-degrader-conjugation-literature)
+Run the standalone literature module after reviewing the pair report. Select pairs with degrader coverage for both proteins to retrieve published conjugation strategies and structure-based reaction precedents in a separate report. The search is outside scoring and ranking. [Workflow](workflow.md#optional-degrader-conjugation-review)
 
 ## Input and usage
 
-Pass the report returned by `search_candidate_degraders()`. The stage reads `pairs`, `targets`, and `compounds` and submits queries only for pairs with `coverage == "both"`. A compound match for each protein is the entry criterion.
+Copy the `pair_id` values for the pairs you want to review. Pass these IDs with the report returned by `search_candidate_degraders()`. The module reads `pairs`, `targets`, and `compounds` and submits queries for the selected pairs with `coverage == "both"`.
 
 ```python
 from tools.pipeline import search_candidate_literature
 
 report = search_candidate_literature(
     degrader_report,
-    pair_limit=5,
+    pair_ids=["O00311:P15056", "O00444:P15056"],
     compound_limit=2,
     result_limit=10,
 )
@@ -22,10 +22,12 @@ From the repository root, run the same entry point on a saved degrader report.
 ```bash
 python -m tools.literature.literature \
   tmp/mel_degrader_search.json tmp/mel_conjugation_literature.json \
-  --pair-limit 5 --compound-limit 2 --result-limit 10
+  --pair-id O00311:P15056 --pair-id O00444:P15056 --compound-limit 2 --result-limit 10
 ```
 
-The module uses the existing `requests` dependency. It needs network access to Europe PMC, PubChem, the Open Reaction Database, SureChEMBL, and Google Patents. Omit `pair_limit` to search all fully covered pairs. `result_limit` caps the results kept per query, and `remaining_fully_covered_count` records the pairs outside a bounded run.
+The CLI requires a selection. Repeat `--pair-id` to choose individual records, use `--pair-limit N` to review the first N fully covered pairs in report order, or use `--all-covered` for a full run. The library retains its full-run default when called without selection arguments. Unknown, ineligible, or ambiguous IDs are rejected before network requests. The output follows report order.
+
+The module uses the existing `requests` dependency. It needs network access to Europe PMC, PubChem, the Open Reaction Database, SureChEMBL, and Google Patents. `result_limit` caps the results kept per query, and `remaining_fully_covered_count` records all fully covered pairs outside the selection.
 
 ## Search strategy
 

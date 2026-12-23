@@ -149,6 +149,31 @@ class LiteratureSearchTest(TestCase):
         self.assertEqual(result["pairs"], [])
         session.request.assert_not_called()
 
+    def test_selected_pair_ids_search_only_requested_records(self):
+        """Select a pair beyond the first record and ignore duplicate selections."""
+        session = Mock()
+        session.request.side_effect = self.request
+        self.report["pairs"].append({
+            **self.report["pairs"][0], "pair_id": "chosen",
+        })
+        report = search_candidate_literature(
+            self.report, pair_ids=["chosen", "chosen"], session=session,
+        )
+        self.assertEqual([pair["pair_id"] for pair in report["pairs"]], ["chosen"])
+        self.assertEqual(report["fully_covered_count"], 2)
+        self.assertEqual(report["remaining_fully_covered_count"], 1)
+
+    def test_invalid_pair_ids_are_rejected_before_requests(self):
+        """Reject missing, incomplete, or ambiguous selections as one request."""
+        session = Mock()
+        self.report["pairs"].append({
+            **self.report["pairs"][0], "cancer_id": "SKCM",
+        })
+        for pair_id in ("missing", "other", "P12345:Q67890"):
+            with self.subTest(pair_id=pair_id), self.assertRaises(ValueError):
+                search_candidate_literature(self.report, pair_ids=[pair_id], session=session)
+        session.request.assert_not_called()
+
     def test_search_failure_stays_visible(self):
         """An upstream failure cannot be treated as a negative search result."""
         session = Mock()

@@ -117,7 +117,7 @@ The ranked report includes pool sizes, the count of orientations considered, and
 | Module and function | Input | Output |
 | --- | --- | --- |
 | [`tools/pipeline.py`](../tools/pipeline.py) · `search_candidate_literature(degrader_report, ...)` | Report returned by `search_candidate_degraders()` | Searches pairs with `coverage == "both"` through the literature module. |
-| [`tools/literature/literature.py`](../tools/literature/literature.py) · `search_literature(degrader_report, ...)` | Degrader report, optional pair and result limits, compound-keyed SMARTS overrides, and optional HTTP session | JSON-compatible report with the eligible and searched counts and `pairs` containing publication evidence, reaction references, and query status. |
+| [`tools/literature/literature.py`](../tools/literature/literature.py) · `search_literature(degrader_report, ...)` | Degrader report, optional `pair_ids` or pair limit, result limit, compound-keyed SMARTS overrides, and optional HTTP session | Separate JSON-compatible report with the eligible and searched counts and `pairs` containing publication evidence, reaction references, and query status. |
 
 [Literature search guide](literature_search.md)
 
@@ -138,7 +138,8 @@ Execution order:
 
 - SL pathway flow goes from cancer resolution through evidence retrieval and pair merging to cancer-context ranking, with optional tumor-to-normal expression priority within each tier. Ranked pairs feed the SL safety screen. Eligible pairs can continue to planned downstream stages.
 - RIPTAC-like pathway flow goes from cancer resolution through specificity and dependency assessment, role selection, directed pair generation, and orientation ranking. The shortlist feeds the anchor safety screen.
-- Shared downstream pathway: merge eligible candidates → degrader lookup → induced proximity, novelty and conjugation literature → classification, ranking and reporting.
+- Shared downstream pathway: merge eligible candidates → degrader lookup → classification, ranking and pair reporting.
+- Standalone conjugation review: user selects fully covered `pair_id` values from the pair report → search against the saved degrader report → write a separate reaction evidence report.
 
 The downstream workflow places safety assessment before degrader lookup in both pathways.
 

@@ -1061,7 +1061,7 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
 
 def search_literature(
     degrader_report, *, compound_limit=2, result_limit=10, pair_limit=None,
-    scaffold_smarts=None, session=None,
+    pair_ids=None, scaffold_smarts=None, session=None,
 ):
     """Review published conjugation precedents for fully covered pairs.
 
@@ -1073,6 +1073,9 @@ def search_literature(
         Maximum compounds per target and records per external query.
     pair_limit : int or None, optional
         Limit on fully covered pairs, in degrader report order.
+    pair_ids : iterable of str or None, optional
+        Explicit pair IDs from the degrader report, in any order.
+        Each must identify one fully covered pair. Mutually exclusive with pair_limit.
     scaffold_smarts : dict or None, optional
         Optional product-side queries keyed by the selected compound ID.
         Supply a scaffold or attachment-sensitive SMARTS when available.
@@ -1095,6 +1098,25 @@ def search_literature(
         raise ValueError("pair_limit must be a positive integer")
     pairs = [pair for pair in degrader_report["pairs"] if pair["coverage"] == "both"]
     selected = pairs[:pair_limit]
+    if pair_ids is not None:
+        # Validate the whole selection before sending any external requests.
+        if pair_limit is not None:
+            raise ValueError("pair_ids and pair_limit are mutually exclusive")
+        if isinstance(pair_ids, str):
+            raise ValueError("pair_ids must be a collection of pair IDs")
+        requested = list(pair_ids)
+        if not requested or any(not isinstance(key, str) or not key for key in requested):
+            raise ValueError("pair_ids must contain nonempty pair IDs")
+        requested_set = set(requested)
+        selected = [pair for pair in pairs if pair["pair_id"] in requested_set]
+        found = {pair["pair_id"] for pair in selected}
+        missing = requested_set - found
+        if missing:
+            missing_ids = ", ".join(sorted(missing))
+            raise ValueError(f"Pair IDs missing from fully covered pairs: {missing_ids}")
+        if len(selected) != len(found):
+            raise ValueError("Pair IDs match multiple fully covered records. Use a single-cancer report.")
+
     results = []
     if selected:
         own_session = session is None
@@ -1125,7 +1147,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="Degrader search report JSON")
     parser.add_argument("output", type=Path, help="Destination JSON")
-    parser.add_argument("--pair-limit", type=int)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument(
+        "--pair-id", action="append",
+        help="Fully covered pair ID. Repeat to select more pairs.",
+    )
+    selection.add_argument("--pair-limit", type=int, help="Search the first N fully covered pairs")
+    selection.add_argument("--all-covered", action="store_true", help="Search all fully covered pairs")
     parser.add_argument("--compound-limit", type=int, default=2)
     parser.add_argument("--result-limit", type=int, default=10)
     parser.add_argument(
@@ -1143,10 +1171,14 @@ def main():
             not isinstance(value, str) or not value.strip() for value in scaffolds.values()
         ):
             parser.error("--scaffold-smarts must contain an object of nonempty SMARTS strings")
-    result = search_literature(
-        report, pair_limit=args.pair_limit, compound_limit=args.compound_limit,
-        result_limit=args.result_limit, scaffold_smarts=scaffolds,
-    )
+    try:
+        result = search_literature(
+            report, pair_ids=args.pair_id, pair_limit=args.pair_limit,
+            compound_limit=args.compound_limit, result_limit=args.result_limit,
+            scaffold_smarts=scaffolds,
+        )
+    except ValueError as error:
+        parser.error(str(error))
     pending = args.output.with_name(args.output.name + ".part")
     with pending.open("w", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2, allow_nan=False)

@@ -40,17 +40,20 @@ flowchart TD
     R --> S{Both targets covered?}
 
     S -->|No| T[Report incomplete coverage]
-    S -->|Yes| U[Search induced proximity and conjugation literature]
-
-    U --> V{Established dual-target strategy?}
+    S -->|Yes| V{Established dual degrader in available evidence?}
     V -->|Yes| W[Established reference cases]
     V -->|No| X[Research opportunities]
 
     W --> Y[Final report]
-    X --> Y
+    X --> Z[Rank research opportunities]
+    Z --> Y
     T --> Y
     M --> Y
     N --> Y
+
+    Y -.-> AA[User selects fully covered pairs]
+    AA --> AB[Run standalone conjugation review]
+    AB --> AC[Separate reaction evidence report]
 ```
 
 ### Synthetic lethality (SL) Pair evidence retrieval
@@ -91,33 +94,33 @@ Group eligible SL pairs and RIPTAC-like orientations by cancer and unordered Uni
 
 Search local MolGlueDB and TPDdb exports and the [curated dual-target table](../data/dual_target_degraders.csv) for both proteins in each eligible pair. Report per-target compound matches, pair coverage, and evidence for any shared degrader. [Degrader search guide](degrader_search.md)
 
-### Search degrader conjugation literature
+### Optional degrader conjugation review
 
-Use only pairs with coverage for both targets. Extract its chemical structure by SMILE or InChIKey and search in EuroPMC, google patents, and open reaction database. Keep original papers and patents with linked passages describing a conjugation reaction. Use reviews to find primary citations and query documented reactions by precursor structure or product motifs. [Literature search guide](literature_search.md)
+After reading the pair report, users can select fully covered pairs by `pair_id` and run the standalone search against the saved degrader report. It writes a separate evidence report with linked reaction passages from original papers and patents, plus structural reaction leads. Scores and rank order are determined before this optional review. [Literature search guide](literature_search.md)
 
 ## Proposed score system
 
 | Criterion for target pair                    | Revised weight |
 | -------------------------------------------- | -------------- |
-| Synergy strength                             | 30%            |
-| Synergy evidence quality and reproducibility | 15%            |
-| Target safety                                | 15%            |
-| Research novelty                             | 15%            |
-| Cancer specificity                           | 15%            |
-| Existing compound suitability                | 10%            |
+| Biological effect strength                   | 30%            |
+| Biological evidence quality and reproducibility | 15%         |
+| Target safety                                | 20%            |
+| Cancer specificity                           | 20%            |
+| Existing compound suitability                | 15%            |
 | **Total**                                    | **100%**       |
+
+Use SL interaction strength and RIPTAC-like effector dependency for the respective pathway rankings. Keep both assessments when a pair appears in both pathways. Assess compound suitability from target-specific degradation evidence and available compound properties. Record missing score components and mark the affected assessments provisional. Novelty and conjugation findings are review annotations.
 
 ## Candidate categories
 
 | Category | Description                                                                                                     |
 | -------- | --------------------------------------------------------------------------------------------------------------- |
 | A        | Individual degraders (molecular glues, PROTACs, etc.) for both targets; no established dual degrader identified |
-| B        | Prior combination or preliminary conjugation studies; no established dual degrader (may overlap A)              |
-| C        | Existing dual-target compound; reference case                                                                   |
-| D        | Degrader for only one target                                                                                    |
-| E        | No degrader identified for either target                                                                        |
+| B        | Established reference with evidence that the same compound degraded both targets in the same experimental model |
+| C        | Degrader for only one target                                                                                    |
+| D        | No degrader identified for either target                                                                        |
 
-For A–C, report existing compounds and relevant conjugation literature. Lack of search results does not prove novelty. Availability in a database is not proof of commercial availability.
+Report unknown coverage explicitly. Retain shared compound hits with separate-model evidence for review. Record prior combination and conjugation studies as research-maturity annotations. Store any evidence from a user-initiated search in its separate report.
 
 ## Databases and access requirements
 
@@ -169,7 +172,9 @@ The protein checker uses gnomAD, HPA, Open Targets, and the local manual evidenc
 
 - Synergy score and method, experimental cancer/cell line, evidence type, references and uncertainty.
 - Individual target safety findings and exclusion reason; cancer specificity as supplementary evidence.
-- Individual degraders, modality, structure, degradation evidence, E3 ligase, chemical availability and reported conjugation research.
+- Individual degraders, modality, structure, degradation evidence, recruited machinery, and reported chemical availability.
+- Pair IDs, pathway-specific score components and rank, and coverage. Use the pair IDs to select records for standalone conjugation review.
+- Separate conjugation report for selected pairs with search status, linked reaction passages, and structural leads.
 - Separate research opportunities, established references, incomplete coverage and excluded/flagged pairs.
 - Benchmark retrieval using known examples: BTK–GSPT1/GBD-9, AR–GSPT1/BWA-6047 and IKZF1–IKZF3 degraders.
 
@@ -178,5 +183,6 @@ The protein checker uses gnomAD, HPA, Open Targets, and the local manual evidenc
 - Verify cancer and protein mapping, synergy retrieval, source record deduplication and safety exclusion.
 - Verify no degrader lookup occurs for safety-excluded pairs.
 - Verify individual and dual-target compound retrieval against known literature cases.
-- Check specificity calculations and literature citations.
+- Check specificity calculations and confirm that shared catalog hits without same-model evidence stay outside Category C.
+- Verify pair ID selection and literature citations in the standalone search. Confirm that ranking produces the same output whether or not the standalone search runs.
 - Test complete cancer-query workflow, including empty results and missing evidence.
