@@ -1,4 +1,4 @@
-"""Streamlit Community Cloud entry point for the screening pilot."""
+"""Streamlit workspace entry point for local and hosted screening."""
 
 from pathlib import Path
 import json
@@ -19,13 +19,14 @@ if str(ROOT) not in sys.path:
 from tools.web.app import DATA_GROUPS, summarize_pair
 from tools.web.cloud_data import provision_data
 from tools.web.jobs import Jobs, ONTOLOGY
+from tools.web.launch_local import load_data_dir, save_data_dir
 
 
 APP_DIR = Path(__file__).resolve().parent
 DISCOVERY, SPECIFICITY, SAFETY, CATALOGS = DATA_GROUPS.values()
 EXPRESSION = (
     "cancer_specificity.parquet", "cancer_cohort_mapping.json",
-    "xena_preprocessing_audit.json",
+    "xena_preprocessing_audit.json", "gene_crosswalk_gencode_v23.jsonl",
 )
 SHARED = (f"raw/{ONTOLOGY}.json", *EXPRESSION, *SAFETY, *CATALOGS)
 REQUIRED = {
@@ -113,6 +114,7 @@ def search_progress(jobs):
             "pairs": [summarize_pair(pair, report["compounds"]) for pair in report["pairs"]],
             "warnings": report["warnings"],
             "excluded_count": report["excluded_count"],
+            "pathway_stats": report.get("pathway_stats", {}),
         }
         st.session_state.pop("review_report", None)
     else:
@@ -120,7 +122,34 @@ def search_progress(jobs):
     st.rerun()
 
 
-def render_screen(jobs, data_dir, busy):
+def render_local_setup(busy):
+    """Choose and retain the local data folder. Example: Path("/research/data")."""
+    data_dir = st.session_state.get("local_data_dir")
+    if data_dir is None:
+        data_dir = load_data_dir(os.getenv("DUALTARGET_DATA_DIR"))
+    with st.sidebar.expander("Data folder", expanded=not data_dir.is_dir()):
+        with st.form("local_data_settings"):
+            folder = st.text_input(
+                "Local data folder", value=str(data_dir),
+                help="Paste the path to the folder containing raw/ and the processed files.",
+            )
+            saved = st.form_submit_button("Use this folder", disabled=busy)
+        if saved:
+            try:
+                selected = save_data_dir(folder)
+            except (OSError, RuntimeError, ValueError) as error:
+                st.error(f"Could not use that folder. {error}")
+            else:
+                st.session_state.local_data_dir = selected
+                if selected != data_dir:
+                    for key in ("active_screen_id", "live_report", "review_report", "job_error"):
+                        st.session_state.pop(key, None)
+                st.rerun()
+        st.caption("The folder is remembered for this checkout.")
+    return data_dir
+
+
+def render_screen(jobs, data_dir, busy, local_mode):
     """Render the screening form and host readiness. Example: 'Run screen'."""
     st.sidebar.header("New screen")
     pathway = st.sidebar.selectbox(
@@ -133,7 +162,10 @@ def render_screen(jobs, data_dir, busy):
         limit = st.number_input("Candidates per pathway", min_value=1, max_value=50, value=20)
         run = st.form_submit_button("Run screen", type="primary", disabled=busy or bool(missing))
     if missing:
-        st.sidebar.info("Live screening is unavailable until the operator provisions the data.")
+        if local_mode:
+            st.sidebar.info("Add the missing files to your data folder to enable live screening.")
+        else:
+            st.sidebar.info("Live screening is unavailable until the operator provisions the data.")
         with st.sidebar.expander(f"{len(missing)} missing files"):
             for name in missing:
                 st.code(name, language=None)
@@ -161,16 +193,41 @@ def render_pairs(report, demo):
     for warning in report.get("warnings", ()):
         st.warning(warning)
 
-    search, coverage = st.columns([2, 1])
+    for pathway, counts in report.get("pathway_stats", {}).items():
+        unit = "orientations" if pathway == "RIPTAC-like" else "pairs"
+        st.write(
+            f'**{pathway} completed** · {counts["candidates"]:,} {unit} found · '
+            f'{counts["shortlisted"]:,} screened for safety · {counts["eligible"]:,} passed'
+        )
+        if pathway == "RIPTAC-like":
+            st.caption(f'{counts["anchors"]:,} qualifying anchors · {counts["effectors"]:,} qualifying effectors')
+            if not counts["candidates"]:
+                st.info("RIPTAC-like search completed with no anchor–effector orientations.")
+    if not demo:
+        with st.expander("How pairs are ranked"):
+            st.write("**SL** · Cancer evidence tier, then confirmed specificity of both targets, "
+                     "then partner–disease association where available.")
+            st.write("**RIPTAC-like** · Biological tier, spatial overlap, anchor specificity, "
+                     "and effector dependency. Model co-expression, tumor coverage, and protein "
+                     "support help break ties.")
+            st.caption("Ranks are within each pathway before safety screening. A gap can indicate "
+                       "a safety exclusion. The report has no combined score.")
+
+    search, coverage, pathway_filter = st.columns([2, 1, 1])
     term = search.text_input("Find a gene or UniProt ID").strip().casefold()
     selected_coverage = coverage.selectbox(
         "Coverage", ["all", *COVERAGE], format_func=lambda value: COVERAGE.get(value, "All"),
     )
-    matches = {
-        pair["pair_id"]: pair for pair in pairs
+    selected_pathway = pathway_filter.selectbox("Pathway", ["All", "SL", "RIPTAC-like"]) if not demo else "All"
+    matching_pairs = [
+        pair for pair in pairs
         if (selected_coverage == "all" or pair["coverage"] == selected_coverage)
         and term in pair_label(pair).casefold()
-    }
+        and (selected_pathway == "All" or pair["pathway"] in (selected_pathway, "both"))
+    ]
+    if selected_pathway != "All":
+        matching_pairs.sort(key=lambda pair: pathway_rank(pair, selected_pathway) or float("inf"))
+    matches = {pair["pair_id"]: pair for pair in matching_pairs}
     if not matches:
         st.info("No pairs match the current screen and filters.")
         return
@@ -179,7 +236,11 @@ def render_pairs(report, demo):
             "Target A": pair["targets"][0]["gene"], "Target B": pair["targets"][1]["gene"],
             "Pair ID": pair["pair_id"], "Pathway": pair["pathway"],
             "Coverage": COVERAGE.get(pair["coverage"], "Unknown"),
-            **({} if demo else {"Safety": score_label(pair)}),
+            **({} if demo else {
+                "SL rank": pathway_rank(pair, "SL"),
+                "RIPTAC-like rank": pathway_rank(pair, "RIPTAC-like"),
+                "Safety": score_label(pair),
+            }),
         }
         for pair in matches.values()
     ])
@@ -199,9 +260,20 @@ def render_pairs(report, demo):
                     if assessment.get("anchor") else ""
                 )
                 fields = [assessment["pathway"], orientation]
+                if assessment.get("rank"):
+                    fields.append(f'Rank {assessment["rank"]}')
                 fields.append("Score unavailable" if assessment["score"] is None else f'{assessment["score"]} / 10')
                 fields.append(assessment.get("status"))
                 st.write(" · ".join(filter(None, fields)))
+
+
+def pathway_rank(pair, pathway):
+    """Return the best pre-safety rank for a pair in one pathway, e.g. 3."""
+    return min(
+        (item["rank"] for item in pair["assessments"]
+         if item["pathway"] == pathway and item.get("rank") is not None),
+        default=None,
+    )
 
 
 def render_review(jobs, report, screen_id, busy):
@@ -236,22 +308,31 @@ def main():
     st.set_page_config(page_title="DualTarget screening", layout="wide")
     st.title("DualTarget screening")
     st.caption("Research workspace for target pair screening and conjugation review")
-    try:
-        config = st.secrets.get("data_bundle", {})
-    except StreamlitSecretNotFoundError:
-        config = {}
-    data_dir = Path(os.getenv("DUALTARGET_DATA_DIR", str(ROOT / "data"))).resolve()
-    try:
-        jobs, local, _ = workspace(
-            data_dir, config.get("url"), config.get("sha256", ""), config.get("token"),
-        )
-    except Exception as error:
-        # Keep the saved demo usable and avoid writing signed URLs to app logs.
-        logging.warning("Cloud data provisioning failed (%s)", type(error).__name__)
-        st.warning("Could not load the host data bundle. The saved demo is available.")
-        jobs, local, _ = workspace(data_dir, None, "", None)
+    with st.expander(
+        "Which pathway should I choose?", expanded="active_screen_id" not in st.session_state,
+    ):
+        st.html(APP_DIR / "static" / "pathway-guide.html")
     busy = "pending" in st.session_state
-    render_screen(jobs, local, busy)
+    local_mode = os.getenv("DUALTARGET_LOCAL_WORKSPACE") == "1"
+    if local_mode:
+        data_dir = render_local_setup(busy)
+        jobs, local, _ = workspace(data_dir, None, "", None)
+    else:
+        try:
+            config = st.secrets.get("data_bundle", {})
+        except StreamlitSecretNotFoundError:
+            config = {}
+        data_dir = Path(os.getenv("DUALTARGET_DATA_DIR", str(ROOT / "data"))).resolve()
+        try:
+            jobs, local, _ = workspace(
+                data_dir, config.get("url"), config.get("sha256", ""), config.get("token"),
+            )
+        except Exception as error:
+            # Keep the saved demo usable and avoid writing signed URLs to app logs.
+            logging.warning("Cloud data provisioning failed (%s)", type(error).__name__)
+            st.warning("Could not load the host data bundle. The saved demo is available.")
+            jobs, local, _ = workspace(data_dir, None, "", None)
+    render_screen(jobs, local, busy, local_mode)
     if busy:
         search_progress(jobs)
     if st.session_state.get("job_error"):

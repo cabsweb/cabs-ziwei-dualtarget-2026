@@ -1,10 +1,13 @@
 """Test protein resolution handoff and conservative evidence merging."""
 
 from copy import deepcopy
+from functools import partial
+import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, mock_open, patch
 
 from tools.SL_pair.synergy import merge_synergy, resolve_evidence_targets
+from tools.identifiers import resolve_crosswalk_targets
 
 
 TARGETS = {
@@ -54,6 +57,29 @@ class ResolveEvidenceTargetsTests(unittest.TestCase):
         with patch("tools.SL_pair.synergy.resolve_targets") as resolve:
             self.assertEqual(resolve_evidence_targets([]), {})
         resolve.assert_not_called()
+
+    def test_local_crosswalk_preserves_symbol_priority_and_ambiguity(self):
+        """Resolve approved symbols and unique aliases without online lookups."""
+        rows = [
+            {"ensembl_id": "ENSG1", "approved_gene_symbol": "BRAF",
+             "uniprot_accession": "P15056", "aliases": ["BRAF1", "SHARED"]},
+            {"ensembl_id": "ENSG2", "approved_gene_symbol": "EGFR",
+             "uniprot_accession": "P00533", "aliases": ["BRAF", "SHARED"]},
+        ]
+        crosswalk = Mock()
+        crosswalk.open = mock_open(read_data="\n".join(map(json.dumps, rows)))
+        lookup = partial(resolve_crosswalk_targets, crosswalk=crosswalk)
+        records = [
+            {"gene_a": "BRAF", "gene_b": "BRAF1"},
+            {"gene_a": "SHARED", "gene_b": "MISSING"},
+        ]
+        with patch("tools.SL_pair.synergy.resolve_targets") as internet:
+            result = resolve_evidence_targets(records, target_lookup=lookup)
+        internet.assert_not_called()
+        self.assertEqual(result["BRAF"]["uniprot_id"], "P15056")
+        self.assertEqual(result["BRAF1"]["gene_symbol"], "BRAF")
+        self.assertEqual(result["SHARED"]["alternatives"], ["ENSG1", "ENSG2"])
+        self.assertFalse(result["MISSING"]["found"])
 
     def test_uniprot_accession_filter_only_for_accessions(self):
         """Pass UniProt a valid filter for each source identifier."""

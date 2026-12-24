@@ -64,6 +64,7 @@ def summarize_pair(pair, compounds):
             safety = entry.get("safety") or {}
             assessments.append({
                 "pathway": label,
+                "rank": entry.get("pathway_rank"),
                 "score": safety.get("safety_score"),
                 "status": safety.get("evidence_status"),
                 "anchor": (entry.get("anchor") or {}).get("gene_symbol"),
@@ -176,6 +177,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                     "pairs": [summarize_pair(pair, report["compounds"]) for pair in report["pairs"]],
                     "warnings": report["warnings"],
                     "excluded_count": report["excluded_count"],
+                    "pathway_stats": report.get("pathway_stats", {}),
                 }
             elif record["status"] == "done":
                 report = record["result"]
@@ -193,6 +195,9 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
         elif path in ASSETS:
             filename, content_type = ASSETS[path]
             body = (STATIC / filename).read_bytes()
+            if path == "/":
+                guide = (STATIC / "pathway-guide.html").read_bytes()
+                body = body.replace(b"<!-- pathway-guide -->", guide)
         else:
             self.send_error(404)
             return

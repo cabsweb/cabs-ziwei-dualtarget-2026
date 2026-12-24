@@ -120,6 +120,8 @@ dialog h2 { font-size: 25px; }
 .detail-card ul { padding-left: 17px; margin: 6px 0 0; font-size: 13px; }
 .screen-fields { display: grid; gap: 13px; margin: 15px 0; }
 .screen-fields label { display: grid; gap: 4px; font-size: 13px; font-weight: 650; }
+.screen-guide { margin: 0 0 15px; }
+.screen-guide summary { cursor: pointer; margin-bottom: 8px; font-size: 13px; font-weight: 700; }
 #screen-status, #review-status { margin-top: 9px; }
 #review-results { display: grid; gap: 10px; margin-top: 12px; }
 #review-results ul { margin-bottom: 0; padding-left: 18px; }

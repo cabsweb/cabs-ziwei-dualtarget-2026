@@ -1,42 +1,47 @@
 # A dual-target protein degradation search agent in cancer therapy
 **2026 CABS Winter Internship - Ziwei He|Yongli Shan**
 
-## Browser workspace
+## Local deployment
 
-On the machine that holds the screening data, activate the project Python
-environment and run `python -m tools.web.app`. Open
-`http://127.0.0.1:8765` to run a cancer screen or choose fully covered
-pairs for a separate conjugation review. The optional `--data-dir` and
-`--report` arguments select operator-managed data and a saved starting
-report. Browser users receive results, while the source files and search
-processes stay on the screening machine.
+1. [Download DualTarget Local UI v0.1.0](https://github.com/cabsweb/cabs-ziwei-dualtarget-2026/archive/refs/tags/local-ui-v0.1.0.zip) and unzip it. The archive includes the source code, launcher, MEL demo, and verified data files in their expected locations. Sign in to GitHub if the repository requires access.
+2. Open a terminal in the extracted folder that contains this README. Have Python 3.10 or later installed. Python 3.12 is recommended.
+3. Run the commands for your operating system. The dependency install needs internet access the first time.
 
-The service listens on loopback. To support users on other machines, run
-it on an authorized data host behind an authenticated HTTPS reverse proxy.
-GitHub Pages can host project information, while searches need the Python
-service.
+**macOS or Linux**
 
-### Streamlit pilot
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tools/web/requirements.txt
+.venv/bin/python -m tools.web.launch_local
+```
 
-In Streamlit Community Cloud, choose the `feature/UI` branch,
-`tools/web/streamlit_app.py` as the entry point, and Python 3.12 in Advanced
-settings. The entry point's requirements file pins Streamlit and includes
-the pipeline dependencies. Keep the app private and invite pilot users
+**Windows PowerShell**
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r tools/web/requirements.txt
+.\.venv\Scripts\python.exe -m tools.web.launch_local
+```
+
+For later sessions, run only the last command for your platform. The launcher opens `http://127.0.0.1:8501` in your default browser. Keep the terminal open while using the app and press Ctrl+C to stop it. If port 8501 is in use, pass `--port 8502`. Use `--no-browser` to print the address and open it yourself.
+
+For an IDE launch, choose the project interpreter, set the working directory to the repository root, and run the module `tools.web.launch_local`. Streamlit's file watcher is disabled to avoid the Linux inotify instance limit. Restart the app after editing its code.
+
+The **MEL demo works immediately** after installing the dependencies. The included data cover part of the live pipeline. To run a new screen, add the remaining provider files and processed tables to the extracted `data/` folder, or open **Data folder** in the sidebar and point to an existing, complete data directory. The app remembers your choice and lists missing files for the selected pathway. The launcher reads local files. Individual searches still contact live evidence sources. [Data setup and preprocessing](docs/preprocess.md)
+
+Once the required files are present, use **Run screen** in the sidebar and the **Conjugation review** tab for selected fully covered pairs. The earlier HTML draft is still available via `python -m tools.web.app`.
+
+The Streamlit pair report shows how many candidates each selected pathway found and sent to safety screening. Its rank columns show the original within-pathway order before safety screening. Use the **Pathway** filter to view SL or RIPTAC-like results in rank order.
+
+### Cloud deployment
+
+In Streamlit Community Cloud, choose the `feature/UI` branch, `tools/web/streamlit_app.py` as the entry point, and Python 3.12 in Advanced settings. The entry point's requirements file pins Streamlit and includes the pipeline dependencies. Keep the app private and invite pilot users
 through the app's Share settings.
 
-The saved MEL demo opens without host datasets. It includes summary counts
-and 20 example pair identifiers from the saved screen. Live screening is
-enabled per pathway when the host has the corresponding runtime inputs.
-The sidebar lists missing files. Local operators can point
+The saved MEL demo opens without host datasets. It includes summary counts and 20 example pair identifiers from the saved screen. Live screening is enabled per pathway when the host has the corresponding runtime inputs. The sidebar lists missing files. Local operators can point
 `DUALTARGET_DATA_DIR` to an existing data directory.
 
-For Community Cloud live screening, provision an approved private ZIP
-through the app's Secrets settings. Give the archive entries the same
-paths they have under the repository's `data/` directory, for example
-`data/raw/Model.csv` and `data/cancer_specificity.parquet`. Include only
-files cleared for the pilot. The service accepts runtime data paths,
-verifies the complete archive, and caches the extracted files for the
-lifetime of the app process.
+For Community Cloud live screening, provision an approved private ZIP through the app's Secrets settings. Give the archive entries the same paths they have under the repository's `data/` directory, for example `data/raw/Model.csv` and `data/cancer_specificity.parquet`. Include only files cleared for the pilot. The service accepts runtime data paths, verifies the complete archive, and caches the extracted files for the lifetime of the app process.
 
 ```toml
 [data_bundle]
@@ -45,26 +50,16 @@ sha256 = "REPLACE_WITH_THE_ARCHIVE_SHA256"
 # token = "OPTIONAL_BEARER_TOKEN"
 ```
 
-Users can run a bounded screen from the sidebar, then select fully covered
-pairs on the Conjugation review tab. Only one job runs at a time, and job
-state is held in memory. A host restart clears live results and may require
-the host to reload its data bundle.
+Users can run a bounded screen from the sidebar, then select fully covered pairs on the Conjugation review tab. Only one job runs at a time, and job state is held in memory. A host restart clears live results and may require the host to reload its data bundle.
 
 ## Data usage and citation
 
-This project supports non-clinical research on cancer target pairs and
-degraders. The project's MIT software license and the terms of third-party
-datasets apply independently. Cite the underlying dataset or publication for
-each reported result and record the release, retrieval date, and any
-processing or filtering applied.
+This project supports non-clinical research on cancer target pairs and degraders. The project's MIT software license and the terms of third-party datasets apply independently. Cite the underlying dataset or publication for each reported result and record the release, retrieval date, and any processing or filtering applied.
 
 ### Downloaded data
 
 [Download the verified data snapshot](https://github.com/cabsweb/cabs-ziwei-dualtarget-2026/archive/refs/tags/data-v0.1.0.zip).
-The snapshot includes the CRISPR workbook, OncoTree and HGNC snapshots, and
-Human Protein Atlas files with the processed protein evidence table. It also
-includes file checksums and source credits. Obtain the remaining pipeline
-inputs from the providers below.
+The snapshot includes the CRISPR workbook, OncoTree and HGNC snapshots, and Human Protein Atlas files with the processed protein evidence table. It also includes file checksums and source credits. Obtain the remaining pipeline inputs from the providers below.
 
 | Source | Usage and citation |
 | --- | --- |
@@ -83,6 +78,4 @@ inputs from the providers below.
 - For target safety, cite the evidence sources used, including [gnomAD](https://registry.opendata.aws/broad-gnomad/), [Genebass](https://app.genebass.org/terms), and [All by All](https://allbyall.researchallofus.org/about), where applicable.
 - For standalone conjugation review, cite original papers, patent publications, and reaction IDs. Follow article-specific terms in [Europe PMC](https://europepmc.org/Copyright), contributor terms in [PubChem](https://pubchem.ncbi.nlm.nih.gov/docs/downloads), [SureChEMBL's data license](https://chembl.gitbook.io/surechembl/faq), and the [Open Reaction Database data license](https://github.com/Open-Reaction-Database/ord-data/blob/main/LICENSE) for reaction records, including those retrieved through the USPTO search.
 
-See the [workflow](docs/workflow.md#databases-and-access-requirements) and
-[preprocessing guide](docs/preprocess.md) for source acquisition and local
-file layout.
+See the [workflow](docs/workflow.md#databases-and-access-requirements) and [preprocessing guide](docs/preprocess.md) for source acquisition and local file layout.

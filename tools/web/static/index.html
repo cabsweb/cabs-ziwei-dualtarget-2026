@@ -112,6 +112,10 @@
         <label>Discovery pathway<select id="screen-pathway"><option value="both">Both pathways</option><option value="SL">Synthetic lethality</option><option value="RIPTAC-like">RIPTAC-like</option></select></label>
         <label>Candidates sent to safety per pathway<input type="number" id="screen-limit" value="20" min="1" max="50" required></label>
       </div>
+      <details class="screen-guide" open>
+        <summary>Which pathway should I choose?</summary>
+        <!-- pathway-guide -->
+      </details>
       <button type="submit" class="button primary" id="run-screen">Run screen</button>
       <p class="muted" role="status" id="screen-status"></p>
     </form>

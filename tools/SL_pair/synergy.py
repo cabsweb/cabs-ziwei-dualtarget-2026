@@ -16,7 +16,9 @@ EVIDENCE_FIELDS = (
 )
 
 
-def resolve_evidence_targets(evidence_records: list[dict]) -> dict[str, dict]:
+def resolve_evidence_targets(
+    evidence_records: list[dict], *, target_lookup=None,
+) -> dict[str, dict]:
     """Resolve each distinct source gene once and retain its original keys.
 
     Parameters
@@ -24,6 +26,9 @@ def resolve_evidence_targets(evidence_records: list[dict]) -> dict[str, dict]:
     evidence_records : list of dict
         Records from the pair-search adapters search_combinatorial_crispr &
         search_synlethdb with gene_a and gene_b fields
+    target_lookup : callable or None, optional
+        Resolver for the distinct symbols. Returns one target record per symbol
+        in input order. Uses resolve_targets() when omitted.
 
     Returns
     -------
@@ -73,9 +78,10 @@ def resolve_evidence_targets(evidence_records: list[dict]) -> dict[str, dict]:
     # Both known and unresolved records use the same mapping.
     resolved = {}
     if lookup_symbols:
+        lookup = resolve_targets if target_lookup is None else target_lookup
         resolved = dict(zip(
             lookup_symbols,
-            resolve_targets(lookup_symbols.values()),
+            lookup(lookup_symbols.values()),
             strict=True,
         ))
     return {

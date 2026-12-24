@@ -1,6 +1,7 @@
 """Run screening and optional conjugation searches on the data host."""
 
 from collections import OrderedDict
+from functools import partial
 import json
 import logging
 from threading import Lock, Thread
@@ -12,6 +13,7 @@ from tools.SL_pair.synlethdb import search_synlethdb
 from tools.SL_pair.synergy import merge_synergy, resolve_evidence_targets
 from tools.cancer_resolution.cancer import resolve_cancer
 from tools.cancer_resolution.depmap import find_cell_models
+from tools.identifiers import resolve_crosswalk_targets
 from tools.literature.literature import search_literature
 from tools.pipeline import search_candidate_degraders
 from tools.riptac.candidates import rank_riptac_pairs
@@ -52,6 +54,7 @@ def run_screen(request, data_dir, progress):
         raise ValueError(message)
     cancer = resolution["cancer"]
     warnings = []
+    pathway_stats = {}
     sl = []
     orientations = []
     limit = request["limit"]
@@ -70,22 +73,55 @@ def run_screen(request, data_dir, progress):
             status = source["report"]["status"]
             if status not in {"ok", "empty"}:
                 warnings.append(f"{name} evidence: {status}.")
-        progress("Resolving and ranking SL targets")
+        progress("Resolving SL targets from the local gene crosswalk")
         records = [row for source in sources.values() for row in source["records"]]
+        lookup = partial(
+            resolve_crosswalk_targets, crosswalk=data_dir / "gene_crosswalk_gencode_v23.jsonl",
+        )
         pairs, unresolved = merge_synergy(
-            cancer["cancer_id"], records, resolve_evidence_targets(records),
+            cancer["cancer_id"], records, resolve_evidence_targets(records, target_lookup=lookup),
         )
         if unresolved:
             warnings.append(f"{len(unresolved)} SL pairs have unresolved targets.")
-        sl = rank_sl_pairs(cancer, models, pairs, data_dir=data_dir)[:limit]
+        progress(f"Ranking {len(pairs):,} SL pairs")
+        sl = rank_sl_pairs(cancer, models, pairs, data_dir=data_dir, progress=progress)[:limit]
+        pathway_stats["SL"] = {"candidates": len(pairs), "shortlisted": len(sl)}
     if request["pathway"] in {"RIPTAC-like", "both"}:
         progress("Ranking RIPTAC-like orientations")
-        orientations = rank_riptac_pairs(cancer, data_dir, limit=limit)["pairs"]
+        riptac = rank_riptac_pairs(
+            cancer, data_dir, limit=limit, progress=progress,
+        )
+        orientations = riptac["pairs"]
+        pathway_stats["RIPTAC-like"] = {
+            "anchors": riptac["anchor_count"], "effectors": riptac["effector_count"],
+            "candidates": riptac["orientation_count"], "shortlisted": len(orientations),
+        }
+        if not riptac["anchor_count"]:
+            cohorts = json.loads((data_dir / "cancer_cohort_mapping.json").read_text())
+            cohort = cohorts["cancers"].get(cancer["cancer_id"], {})
+            if cohort.get("tcga_status") == "no_explicit_mapping":
+                related = cohort.get("related_oncotree_codes_with_rules", [])
+                message = f'There is no explicit TCGA expression cohort for {cancer["cancer_id"]}.'
+                if related:
+                    message += " Related codes with cohort definitions: " + ", ".join(related) + "."
+                warnings.append(message)
 
     # Excluded pairs never enter degrader lookup.
-    progress("Screening target safety")
+    sl = [{**pair, "pathway_rank": rank} for rank, pair in enumerate(sl, 1)]
+    orientations = [
+        {**pair, "pathway_rank": rank} for rank, pair in enumerate(orientations, 1)
+    ]
+    progress(f"Screening target safety ({len(sl)} SL, {len(orientations)} RIPTAC-like)")
     sl_results = screen_sl_safety(sl)
     riptac_results = screen_riptac_safety(orientations)
+    for key, (eligible, excluded) in {
+        "SL": (sl_results["eligible_pairs"], sl_results["excluded_pairs"]),
+        "RIPTAC-like": (
+            riptac_results["eligible_orientations"], riptac_results["excluded_orientations"],
+        ),
+    }.items():
+        if key in pathway_stats:
+            pathway_stats[key].update(eligible=len(eligible), excluded=len(excluded))
     progress("Looking up degrader coverage")
     report = search_candidate_degraders(
         sl_results["eligible_pairs"], riptac_results["eligible_orientations"], raw_dir=raw,
@@ -93,7 +129,7 @@ def run_screen(request, data_dir, progress):
     return {
         **report, "cancer": cancer,
         "excluded_count": len(sl_results["excluded_pairs"]) + len(riptac_results["excluded_orientations"]),
-        "warnings": warnings,
+        "warnings": warnings, "pathway_stats": pathway_stats,
     }
 
 

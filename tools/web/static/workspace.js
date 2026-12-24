@@ -376,6 +376,17 @@ function updateWorkspace(data) {
   $("pathway").value = "all";
   $("coverage").value = workspace.pairs.some(pair => pair.coverage === "both") ? "both" : "all";
   const notes = [...(workspace.warnings || [])];
+  for (const [pathway, counts] of Object.entries(workspace.pathway_stats || {})) {
+    const unit = pathway === "RIPTAC-like" ? "orientations" : "pairs";
+    let text = pathway + " completed: " + formatCount.format(counts.candidates) + " " + unit
+      + " found, " + formatCount.format(counts.shortlisted) + " screened for safety, "
+      + formatCount.format(counts.eligible) + " passed.";
+    if (pathway === "RIPTAC-like") {
+      text += " " + formatCount.format(counts.anchors) + " anchors and "
+        + formatCount.format(counts.effectors) + " effectors qualified.";
+    }
+    notes.push(text);
+  }
   if (workspace.excluded_count) notes.push(workspace.excluded_count + " candidates excluded by safety.");
   $("screen-notice").textContent = notes.join(" ");
   $("screen-notice").hidden = notes.length === 0;
