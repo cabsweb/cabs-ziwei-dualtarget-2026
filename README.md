@@ -16,6 +16,40 @@ it on an authorized data host behind an authenticated HTTPS reverse proxy.
 GitHub Pages can host project information, while searches need the Python
 service.
 
+### Streamlit pilot
+
+In Streamlit Community Cloud, choose the `feature/UI` branch,
+`tools/web/streamlit_app.py` as the entry point, and Python 3.12 in Advanced
+settings. The entry point's requirements file pins Streamlit and includes
+the pipeline dependencies. Keep the app private and invite pilot users
+through the app's Share settings.
+
+The saved MEL demo opens without host datasets. It includes summary counts
+and 20 example pair identifiers from the saved screen. Live screening is
+enabled per pathway when the host has the corresponding runtime inputs.
+The sidebar lists missing files. Local operators can point
+`DUALTARGET_DATA_DIR` to an existing data directory.
+
+For Community Cloud live screening, provision an approved private ZIP
+through the app's Secrets settings. Give the archive entries the same
+paths they have under the repository's `data/` directory, for example
+`data/raw/Model.csv` and `data/cancer_specificity.parquet`. Include only
+files cleared for the pilot. The service accepts runtime data paths,
+verifies the complete archive, and caches the extracted files for the
+lifetime of the app process.
+
+```toml
+[data_bundle]
+url = "https://your-approved-storage.example/runtime.zip"
+sha256 = "REPLACE_WITH_THE_ARCHIVE_SHA256"
+# token = "OPTIONAL_BEARER_TOKEN"
+```
+
+Users can run a bounded screen from the sidebar, then select fully covered
+pairs on the Conjugation review tab. Only one job runs at a time, and job
+state is held in memory. A host restart clears live results and may require
+the host to reload its data bundle.
+
 ## Data usage and citation
 
 This project supports non-clinical research on cancer target pairs and
