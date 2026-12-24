@@ -1,9 +1,11 @@
 # A dual-target protein degradation search agent in cancer therapy
 **2026 CABS Winter Internship - Ziwei He|Yongli Shan**
 
+> **Beta prerelease.** This build is for testing and feedback.
+
 ## Local deployment
 
-1. [Download DualTarget Local UI v0.1.0](https://github.com/cabsweb/cabs-ziwei-dualtarget-2026/archive/refs/tags/local-ui-v0.1.0.zip) and unzip it. The archive includes the source code, launcher, MEL demo, and verified data files in their expected locations. Sign in to GitHub if the repository requires access.
+1. [Download DualTarget Local UI v0.1.0 beta](https://github.com/cabsweb/cabs-ziwei-dualtarget-2026/releases/download/local-ui-v0.1.0-beta/DualTarget-Local-UI-v0.1.0-beta.zip) and unzip it. The archive includes the source code, launcher, MEL demo, and verified data files in their expected locations.
 2. Open a terminal in the extracted folder that contains this README. Have Python 3.10 or later installed. Python 3.12 is recommended.
 3. Run the commands for your operating system. The dependency install needs internet access the first time.
 
