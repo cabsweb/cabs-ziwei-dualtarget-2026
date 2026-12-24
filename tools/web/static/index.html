@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#112132">
+  <title>DualTarget · Screening workspace</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/workspace.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i></span>
+      <div><strong>DualTarget</strong><span>Degrader screening</span></div>
+    </div>
+    <nav aria-label="Workspace">
+      <button type="button" data-view="report" aria-current="page"><span aria-hidden="true">▤</span> Pair report</button>
+      <button type="button" data-view="setup"><span aria-hidden="true">⊞</span> Data setup</button>
+      <button type="button" data-view="review"><span aria-hidden="true">⌁</span> Conjugation review <small id="nav-selection" hidden></small></button>
+    </nav>
+    <div class="sidebar-foot"><span class="status-dot"></span> Research workspace</div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <p>Workspace <span aria-hidden="true">/</span> <strong id="breadcrumb">Pair report</strong></p>
+      <button class="button primary" id="new-screen" type="button"><span aria-hidden="true">＋</span> New screen</button>
+    </header>
+
+    <section class="page" id="view-report" aria-labelledby="report-title">
+      <div class="page-heading">
+        <div><p class="eyebrow">Saved screen</p><h1 id="report-title">Target pair report</h1>
+          <p id="report-context" class="muted" role="status">Loading local screening evidence…</p></div>
+        <button class="button secondary" type="button" id="export-pairs" disabled>↓ Export CSV</button>
+      </div>
+      <p id="screen-notice" class="notice" role="status" hidden></p>
+
+      <div class="metrics" aria-label="Report summary">
+        <article><span>Eligible pairs</span><strong id="metric-total">—</strong><p>Passed the pathway safety gate</p></article>
+        <article><span>Both targets covered</span><strong id="metric-both">—</strong><p>Available for conjugation review</p></article>
+        <article><span>Shared degrader hits</span><strong id="metric-shared">—</strong><p>Same compound found for both targets</p></article>
+      </div>
+
+      <section class="results panel" aria-labelledby="pairs-title">
+        <div class="panel-heading">
+          <div><h2 id="pairs-title">Screened pairs</h2><p class="muted">Open a pair to see degrader matches and safety evidence.</p></div>
+          <button type="button" class="button secondary" id="review-selection" disabled>Review selected</button>
+        </div>
+        <div class="filters">
+          <label class="search"><span aria-hidden="true">⌕</span><span class="sr-only">Search targets or pair ID</span>
+            <input id="pair-search" placeholder="Search gene or UniProt ID" type="search"></label>
+          <label><span class="sr-only">Degrader coverage</span><select id="coverage">
+            <option value="both">Both targets covered</option><option value="all">All coverage</option>
+            <option value="one">One target covered</option><option value="neither">Neither covered</option><option value="unknown">Unknown coverage</option>
+          </select></label>
+          <label><span class="sr-only">Pathway</span><select id="pathway">
+            <option value="all">All pathways</option><option value="SL">Synthetic lethality</option>
+            <option value="RIPTAC-like">RIPTAC-like</option>
+          </select></label>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col"><input type="checkbox" id="select-page" aria-label="Select reviewable pairs on this page" disabled></th>
+              <th scope="col">Target pair</th><th scope="col">Pathway</th><th scope="col">Coverage</th><th scope="col">Safety score</th><th scope="col"><span class="sr-only">Details</span></th></tr></thead>
+            <tbody id="pair-rows"></tbody>
+          </table>
+        </div>
+        <p id="empty-pairs" class="empty muted" hidden></p>
+        <div class="pagination">
+          <p class="muted" id="visible-count" role="status"></p>
+          <div><button type="button" class="button secondary" id="previous-page" disabled>‹ Previous</button>
+          <button type="button" class="button secondary" id="next-page" disabled>Next ›</button></div>
+        </div>
+      </section>
+    </section>
+
+    <section class="page" id="view-setup" aria-labelledby="setup-title" hidden>
+      <div class="page-heading"><div><p class="eyebrow">Workspace settings</p><h1 id="setup-title">Data setup</h1>
+        <p class="muted">Check the screening host’s data availability.</p></div></div>
+      <div class="notice"><strong>Server data inventory</strong><p>The screening host manages these inputs. If a file is missing, contact the workspace operator.</p></div>
+      <div id="data-groups" class="data-groups"></div>
+    </section>
+
+    <section class="page" id="view-review" aria-labelledby="review-title" hidden>
+      <div class="page-heading"><div><p class="eyebrow">Standalone search</p><h1 id="review-title">Conjugation review</h1>
+        <p class="muted">Review reaction evidence for the fully covered pairs you pick.</p></div></div>
+      <div class="panel review-panel"><h2>Selected pairs</h2><p class="muted" id="review-empty">Select fully covered pairs in the pair report.</p>
+        <ul id="review-list"></ul><button class="button secondary" type="button" data-view="report">Back to pair report</button></div>
+      <div class="panel review-panel" id="review-search-panel" hidden>
+        <div class="panel-heading compact"><div><h2>Search reaction evidence</h2><p class="muted">Review up to 10 pairs using one degrader per target. Results stay separate from screening ranks.</p></div>
+          <button class="button primary" id="run-review" type="button">Run conjugation review</button></div>
+        <p class="muted" role="status" id="review-status"></p>
+        <div id="review-results"></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="pair-detail" aria-labelledby="detail-title">
+    <form method="dialog"><button type="submit" class="button secondary close" aria-label="Close pair details">×</button></form>
+    <p class="eyebrow">Pair details</p><h2 id="detail-title"></h2><p class="muted" id="detail-id"></p>
+    <div id="detail-content"></div>
+  </dialog>
+
+  <dialog id="screen-dialog" aria-labelledby="screen-title">
+    <form method="dialog"><button type="submit" class="button secondary close" aria-label="Close new screen">×</button></form>
+    <p class="eyebrow">Screen configuration</p><h2 id="screen-title">New cancer screen</h2>
+    <p class="muted">The screening host runs discovery, safety assessment, and degrader lookup.</p>
+    <form id="screen-form">
+      <div class="screen-fields">
+        <label>Cancer name or OncoTree code<input type="text" placeholder="e.g. MEL" id="cancer-input" maxlength="100" required></label>
+        <label>Discovery pathway<select id="screen-pathway"><option value="both">Both pathways</option><option value="SL">Synthetic lethality</option><option value="RIPTAC-like">RIPTAC-like</option></select></label>
+        <label>Candidates sent to safety per pathway<input type="number" id="screen-limit" value="20" min="1" max="50" required></label>
+      </div>
+      <button type="submit" class="button primary" id="run-screen">Run screen</button>
+      <p class="muted" role="status" id="screen-status"></p>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,6 +1,21 @@
 # A dual-target protein degradation search agent in cancer therapy
 **2026 CABS Winter Internship - Ziwei He|Yongli Shan**
 
+## Browser workspace
+
+On the machine that holds the screening data, activate the project Python
+environment and run `python -m tools.web.app`. Open
+`http://127.0.0.1:8765` to run a cancer screen or choose fully covered
+pairs for a separate conjugation review. The optional `--data-dir` and
+`--report` arguments select operator-managed data and a saved starting
+report. Browser users receive results, while the source files and search
+processes stay on the screening machine.
+
+The service listens on loopback. To support users on other machines, run
+it on an authorized data host behind an authenticated HTTPS reverse proxy.
+GitHub Pages can host project information, while searches need the Python
+service.
+
 ## Data usage and citation
 
 This project supports non-clinical research on cancer target pairs and
