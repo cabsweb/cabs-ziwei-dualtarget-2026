@@ -33,7 +33,7 @@ The **MEL demo works immediately** after installing the dependencies. The includ
 
 Once the required files are present, use **Run screen** in the sidebar and the **Conjugation review** tab for selected fully covered pairs. The earlier HTML draft is still available via `python -m tools.web.app`.
 
-The Streamlit pair report shows how many candidates each selected pathway found and sent to safety screening. Its rank columns show the original within-pathway order before safety screening. Use the **Pathway** filter to view SL or RIPTAC-like results in rank order.
+The Streamlit pair report shows how many candidates each selected pathway found and sent to safety screening. It sorts eligible pairs by their weighted score, with complete scores ahead of provisional ones. Use the **Pathway** filter to rank by SL or RIPTAC-like assessments. The shortlist rank columns show the original order before safety screening. [Scoring rules](docs/workflow.md#pair-scoring)
 
 ### Cloud deployment
 

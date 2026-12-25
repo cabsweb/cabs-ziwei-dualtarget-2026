@@ -16,6 +16,7 @@ from tools.cancer_resolution.depmap import find_cell_models
 from tools.identifiers import resolve_crosswalk_targets
 from tools.literature.literature import search_literature
 from tools.pipeline import search_candidate_degraders
+from tools.ranking.scoring import rank_pairs
 from tools.riptac.candidates import rank_riptac_pairs
 from tools.safety.screen import screen_riptac_safety, screen_sl_safety
 
@@ -126,8 +127,9 @@ def run_screen(request, data_dir, progress):
     report = search_candidate_degraders(
         sl_results["eligible_pairs"], riptac_results["eligible_orientations"], raw_dir=raw,
     )
+    progress("Scoring eligible pairs")
     return {
-        **report, "cancer": cancer,
+        **rank_pairs(report), "cancer": cancer,
         "excluded_count": len(sl_results["excluded_pairs"]) + len(riptac_results["excluded_orientations"]),
         "warnings": warnings, "pathway_stats": pathway_stats,
     }

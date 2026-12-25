@@ -98,18 +98,29 @@ Search local MolGlueDB and TPDdb exports and the [curated dual-target table](../
 
 After reading the pair report, users can select fully covered pairs by `pair_id` and run the standalone search against the saved degrader report. It writes a separate evidence report with linked reaction passages from original papers and patents, plus structural reaction leads. Scores and rank order are determined before this optional review. [Literature search guide](literature_search.md)
 
-## Proposed score system
+## Pair scoring
 
-| Criterion for target pair                    | Revised weight |
-| -------------------------------------------- | -------------- |
-| Biological effect strength                   | 30%            |
-| Biological evidence quality and reproducibility | 15%         |
-| Target safety                                | 20%            |
-| Cancer specificity                           | 20%            |
-| Existing compound suitability                | 15%            |
-| **Total**                                    | **100%**       |
+| Criterion for target pair                       | Revised weight |
+| ----------------------------------------------- | -------------- |
+| Biological effect strength                      | 30%            |
+| Biological evidence quality and reproducibility | 15%            |
+| Target safety                                   | 20%            |
+| Cancer specificity                              | 20%            |
+| Existing degrader suitability                   | 15%            |
+| **Total**                                       | **100%**       |
 
-Use SL interaction strength and RIPTAC-like effector dependency for the respective pathway rankings. Keep both assessments when a pair appears in both pathways. Assess compound suitability from target-specific degradation evidence and available compound properties. Record missing score components and mark the affected assessments provisional. Novelty and conjugation findings are review annotations.
+After safety screening and degrader lookup, score each eligible SL assessment and RIPTAC-like orientation on the same 0–10 scale. The existing pathway ranks determine which candidates reach safety screening.
+
+- **Biological effect strength.** For SL, take the median compatible normalized genetic interaction score within each cancer-matched model, then the median across models. Interpolate interaction scores of 0, −0.5, and −1.5 to 0, 5, and 10. For RIPTAC-like, map median effector gene effects of 0, −0.5, and −1.0 to 0, 5, and 10. Interpolate between anchors and clip at the endpoints.
+- **Evidence tier.** Map SL cancer-context tiers 1–5 to 10, 7.5, 5, 2.5, and 0. Leave tier 5 unscored if the fallback association lookup was unresolved. Map RIPTAC-like biological tiers 1–3 to 10, 5, and 0 and carry forward provisional tier status.
+- **Target safety.** Use the existing SL pair or RIPTAC-like anchor safety score and carry forward its evidence status.
+- **Cancer specificity.** For each required target, take the lowest score across median TPM, tumor coverage, healthy fold change, and full systemic fold change. The 0-point anchors are 0 TPM, 0% coverage, 1× healthy fold change, and 1× systemic fold change. The 5-point anchors are 10 TPM, 50%, 4×, and 2×. The 10-point anchors are 20 TPM, 90%, 8×, and 4×. Interpolate between anchors and clip at the endpoints. SL uses the lower of the two target scores. RIPTAC-like uses the anchor score. A required target with unknown specificity leaves the component unscored.
+- **Degrader suitability.** For each target, award the best catalog match 3 points, or 6 for a referenced curated degradation assay, or 8 for qualifying target-specific quantitative degradation evidence. Add 2 if that compound has a recorded SMILES. Average both target scores. A completed lookup without a match gives 0 for that target. An incomplete search without a match leaves the component unscored. Missing activity exports make the component provisional if they could improve the current best match.
+
+Interpolation method: $$ Score = \begin{cases} 5\times\frac{v-low}{mid-low}, & v \leq mid \\  5+5\times\frac{v-mid}{up-mid}, & v>mid \end{cases} $$
+Where v is synergy score, effector gene effects, median TPM, tumor coverage, healthy fold change, or systemic fold change value. Low, mid, up is lower, middle, upper bound of the reference value. For example, low, mid, and up is 0, 10, and 20, respectively when value is median TPM. We take the minimum score from the four criteria of cancer specificity as the final specificity score.
+
+Rank complete assessments first, then provisional assessments. A provisional score uses the weighted mean of the numeric components and records the weight assessed and all incomplete components. The Streamlit report uses the best assessment for the selected pathway and retains the other assessments in pair details. Novelty and conjugation findings are review annotations.
 
 ## Candidate categories
 

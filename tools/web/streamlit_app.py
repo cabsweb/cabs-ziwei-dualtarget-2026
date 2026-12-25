@@ -20,6 +20,7 @@ from tools.web.app import DATA_GROUPS, summarize_pair
 from tools.web.cloud_data import provision_data
 from tools.web.jobs import Jobs, ONTOLOGY
 from tools.web.launch_local import load_data_dir, save_data_dir
+from tools.ranking.scoring import COMPONENTS, assessment_sort_key
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -205,13 +206,12 @@ def render_pairs(report, demo):
                 st.info("RIPTAC-like search completed with no anchor–effector orientations.")
     if not demo:
         with st.expander("How pairs are ranked"):
-            st.write("**SL** · Cancer evidence tier, then confirmed specificity of both targets, "
-                     "then partner–disease association where available.")
-            st.write("**RIPTAC-like** · Biological tier, spatial overlap, anchor specificity, "
-                     "and effector dependency. Model co-expression, tumor coverage, and protein "
-                     "support help break ties.")
-            st.caption("Ranks are within each pathway before safety screening. A gap can indicate "
-                       "a safety exclusion. The report has no combined score.")
+            st.write(" · ".join(f"{label} {weight}%" for label, weight in COMPONENTS.values()))
+            st.caption(
+                "The table uses the best assessment for the selected pathway. "
+                "Complete scores come first. Provisional scores use the available components. "
+                "The SL and RIPTAC-like shortlist ranks show the order before safety screening."
+            )
 
     search, coverage, pathway_filter = st.columns([2, 1, 1])
     term = search.text_input("Find a gene or UniProt ID").strip().casefold()
@@ -225,8 +225,26 @@ def render_pairs(report, demo):
         and term in pair_label(pair).casefold()
         and (selected_pathway == "All" or pair["pathway"] in (selected_pathway, "both"))
     ]
-    if selected_pathway != "All":
-        matching_pairs.sort(key=lambda pair: pathway_rank(pair, selected_pathway) or float("inf"))
+    rankings = {}
+    if not demo:
+        rankings = {
+            pair["pair_id"]: min(
+                (item["ranking"] for item in pair["assessments"]
+                 if item.get("ranking")
+                 and (selected_pathway == "All" or item["pathway"] == selected_pathway)),
+                key=assessment_sort_key, default=None,
+            )
+            for pair in matching_pairs
+        }
+        if any(rankings.values()):
+            matching_pairs.sort(key=lambda pair: (
+                *assessment_sort_key(rankings[pair["pair_id"]]),
+                pair["cancer_id"], pair["pair_id"],
+            ))
+        elif selected_pathway != "All":
+            matching_pairs.sort(
+                key=lambda pair: pathway_rank(pair, selected_pathway) or float("inf")
+            )
     matches = {pair["pair_id"]: pair for pair in matching_pairs}
     if not matches:
         st.info("No pairs match the current screen and filters.")
@@ -237,8 +255,9 @@ def render_pairs(report, demo):
             "Pair ID": pair["pair_id"], "Pathway": pair["pathway"],
             "Coverage": COVERAGE.get(pair["coverage"], "Unknown"),
             **({} if demo else {
-                "SL rank": pathway_rank(pair, "SL"),
-                "RIPTAC-like rank": pathway_rank(pair, "RIPTAC-like"),
+                **ranking_columns(rankings[pair["pair_id"]]),
+                "SL shortlist rank": pathway_rank(pair, "SL"),
+                "RIPTAC-like shortlist rank": pathway_rank(pair, "RIPTAC-like"),
                 "Safety": score_label(pair),
             }),
         }
@@ -249,7 +268,7 @@ def render_pairs(report, demo):
     if not demo:
         key = st.selectbox("Inspect a pair", matches, format_func=lambda key: pair_label(matches[key]))
         pair = matches[key]
-        with st.expander("Degrader and safety details"):
+        with st.expander("Score, degrader and safety details"):
             for target in pair["targets"]:
                 st.markdown(f'**{target["gene"]}** · {target["compound_count"]} catalog matches')
                 for name in target["compound_names"]:
@@ -261,10 +280,49 @@ def render_pairs(report, demo):
                 )
                 fields = [assessment["pathway"], orientation]
                 if assessment.get("rank"):
-                    fields.append(f'Rank {assessment["rank"]}')
-                fields.append("Score unavailable" if assessment["score"] is None else f'{assessment["score"]} / 10')
+                    fields.append(f'Shortlist rank {assessment["rank"]}')
+                safety = assessment["score"]
+                fields.append("Safety unavailable" if safety is None else f"Safety {safety} / 10")
                 fields.append(assessment.get("status"))
                 st.write(" · ".join(filter(None, fields)))
+                ranking = assessment.get("ranking")
+                if ranking:
+                    summary = ranking_columns(ranking)
+                    score = summary["Pair score"]
+                    label = "Score unavailable" if score is None else f"{score:.2f} / 10"
+                    st.caption(f'{label} · {summary["Score status"]} · '
+                               f'{summary["Weight assessed (%)"]}% weight assessed')
+                    for component, value in ranking["components"].items():
+                        label, weight = COMPONENTS[component]
+                        points = "Unavailable" if value is None else f"{value:.2f} / 10"
+                        note = (" · Incomplete evidence"
+                                if component in ranking["incomplete_components"] else "")
+                        st.write(f"{label} ({weight}%) · {points}{note}")
+
+
+def ranking_columns(ranking):
+    """Format score fields for the table and CSV.
+
+    Parameters
+    ----------
+    ranking : dict or None
+        Selected pathway assessment from the ranked degrader report.
+
+    Returns
+    -------
+    dict
+        Example: {"Pair score": 7.25, "Score status": "Provisional",
+        "Weight assessed (%)": 80}.
+    """
+    score = ranking["score"] if ranking else None
+    status = "Unavailable"
+    if score is not None:
+        status = "Provisional" if ranking["provisional"] else "Complete"
+    return {
+        "Pair score": round(score, 2) if score is not None else None,
+        "Score status": status,
+        "Weight assessed (%)": ranking["assessed_weight"] if ranking else None,
+    }
 
 
 def pathway_rank(pair, pathway):

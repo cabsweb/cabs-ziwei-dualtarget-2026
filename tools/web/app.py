@@ -67,6 +67,7 @@ def summarize_pair(pair, compounds):
                 "rank": entry.get("pathway_rank"),
                 "score": safety.get("safety_score"),
                 "status": safety.get("evidence_status"),
+                "ranking": entry.get("ranking"),
                 "anchor": (entry.get("anchor") or {}).get("gene_symbol"),
                 "effector": (entry.get("effector") or {}).get("gene_symbol"),
             })

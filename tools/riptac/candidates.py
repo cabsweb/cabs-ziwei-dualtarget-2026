@@ -23,6 +23,7 @@ from tools.specificity.features import build_protein_features
 CANDIDATE_FIELDS = (
     "ensembl_id", "gene_symbol", "is_specific", "is_dependent",
     "systemic_fold_change", "healthy_fold_change", "tumor_coverage",
+    "tumor_median_tpm",
     "median_gene_effect", "dependency_coverage", "protein_support",
 )
 
@@ -114,7 +115,10 @@ def candidate_records(frame, targets):
         Example: [{"ensembl_id": "ENSG00000000001", "uniprot_id": "P12345",
         "gene_symbol": "EXAMPLE", "is_specific": True}].
     """
-    rows = frame.loc[frame["ensembl_id"].isin(targets), list(CANDIDATE_FIELDS)]
+    # Older feature frames can lack median TPM, which leaves scoring provisional.
+    rows = frame.loc[frame["ensembl_id"].isin(targets)].reindex(
+        columns=CANDIDATE_FIELDS
+    )
     records = rows.astype(object).where(rows.notna(), None).to_dict("records")
     for record in records:
         target = targets[record["ensembl_id"]]
