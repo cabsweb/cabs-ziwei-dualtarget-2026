@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import sys
+from time import monotonic
 from urllib.parse import urlsplit
 
 import pandas as pd
@@ -92,7 +93,15 @@ def submit(jobs, kind, request):
         st.warning("The host is running another search. Try again when it finishes.")
     else:
         st.session_state.pending = job_id
+        st.session_state.pending_kind = kind
+        st.session_state.pending_started = monotonic()
         st.session_state.pop("job_error", None)
+        if kind == "screen":
+            st.session_state.screen_started = True
+            st.session_state.report_tab = "Pair report"
+            st.session_state.saved_demo = False
+        else:
+            st.session_state.pop("review_report", None)
         st.rerun()
 
 
@@ -100,13 +109,21 @@ def submit(jobs, kind, request):
 def search_progress(jobs):
     """Poll the active session job. Example: 'Screening target safety'."""
     job_id = st.session_state.pending
+    kind = st.session_state.pending_kind
     job = jobs.get(job_id)
     if job and job["status"] == "running":
-        st.info(job["stage"], icon="⏳")
+        elapsed = int(monotonic() - st.session_state.pending_started)
+        minutes, seconds = divmod(elapsed, 60)
+        estimate = ("Pair search usually takes about 3 minutes."
+                    if kind == "screen" else "Conjugation review can take up to 7 minutes.")
+        st.info(f'{job["stage"]} · {minutes}:{seconds:02d} elapsed. {estimate}', icon="⏳")
         return
     del st.session_state.pending
+    del st.session_state.pending_kind
+    del st.session_state.pending_started
     if not job or job["status"] == "error":
-        st.session_state.job_error = job["stage"] if job else "This search is no longer available."
+        message = job["stage"] if job else "This search is no longer available."
+        st.session_state.job_error = (kind, message)
     elif job["kind"] == "screen":
         report = job["result"]
         st.session_state.active_screen_id = job_id
@@ -213,17 +230,24 @@ def render_pairs(report, demo):
                 "The SL and RIPTAC-like shortlist ranks show the order before safety screening."
             )
 
-    search, coverage, pathway_filter = st.columns([2, 1, 1])
-    term = search.text_input("Find a gene or UniProt ID").strip().casefold()
-    selected_coverage = coverage.selectbox(
-        "Coverage", ["all", *COVERAGE], format_func=lambda value: COVERAGE.get(value, "All"),
+    filter_key = "demo" if demo else st.session_state.get("active_screen_id", "live")
+    search, pathway_filter = st.columns([2, 1])
+    term = search.text_input(
+        "Find a gene or UniProt ID", key=f"{filter_key}:gene_search"
+    ).strip().casefold()
+    selected_pathway = pathway_filter.selectbox(
+        "Pathway", ["All", "SL", "RIPTAC-like", "Both pathways"],
+        key=f"{filter_key}:pathway",
     )
-    selected_pathway = pathway_filter.selectbox("Pathway", ["All", "SL", "RIPTAC-like"]) if not demo else "All"
+    assessment_pathway = "All" if selected_pathway == "Both pathways" else selected_pathway
     matching_pairs = [
         pair for pair in pairs
-        if (selected_coverage == "all" or pair["coverage"] == selected_coverage)
-        and term in pair_label(pair).casefold()
-        and (selected_pathway == "All" or pair["pathway"] in (selected_pathway, "both"))
+        if term in pair_label(pair).casefold()
+        and (
+            selected_pathway == "All"
+            or (selected_pathway == "Both pathways" and pair["pathway"] == "both")
+            or (assessment_pathway != "All" and pair["pathway"] in (assessment_pathway, "both"))
+        )
     ]
     rankings = {}
     if not demo:
@@ -231,7 +255,7 @@ def render_pairs(report, demo):
             pair["pair_id"]: min(
                 (item["ranking"] for item in pair["assessments"]
                  if item.get("ranking")
-                 and (selected_pathway == "All" or item["pathway"] == selected_pathway)),
+                 and (assessment_pathway == "All" or item["pathway"] == assessment_pathway)),
                 key=assessment_sort_key, default=None,
             )
             for pair in matching_pairs
@@ -241,9 +265,9 @@ def render_pairs(report, demo):
                 *assessment_sort_key(rankings[pair["pair_id"]]),
                 pair["cancer_id"], pair["pair_id"],
             ))
-        elif selected_pathway != "All":
+        elif assessment_pathway != "All":
             matching_pairs.sort(
-                key=lambda pair: pathway_rank(pair, selected_pathway) or float("inf")
+                key=lambda pair: pathway_rank(pair, assessment_pathway) or float("inf")
             )
     matches = {pair["pair_id"]: pair for pair in matching_pairs}
     if not matches:
@@ -263,10 +287,20 @@ def render_pairs(report, demo):
         }
         for pair in matches.values()
     ])
+    table = filter_columns(table, filter_key)
+    if table.empty:
+        st.info("No pairs match the current column filters.")
+        return
     st.dataframe(table, hide_index=True)
-    st.download_button("Export filtered pairs", table.to_csv(index=False), "dual-target-pairs.csv", "text/csv")
+    st.download_button(
+        "Export filtered pairs", table.to_csv(index=False),
+        "dual-target-pairs.csv", "text/csv", key=f"{filter_key}:export",
+    )
     if not demo:
-        key = st.selectbox("Inspect a pair", matches, format_func=lambda key: pair_label(matches[key]))
+        key = st.selectbox(
+            "Inspect a pair", table["Pair ID"].tolist(),
+            format_func=lambda key: pair_label(matches[key]),
+        )
         pair = matches[key]
         with st.expander("Score, degrader and safety details"):
             for target in pair["targets"]:
@@ -298,6 +332,42 @@ def render_pairs(report, demo):
                         note = (" · Incomplete evidence"
                                 if component in ranking["incomplete_components"] else "")
                         st.write(f"{label} ({weight}%) · {points}{note}")
+
+
+def filter_columns(table, filter_key):
+    """Apply independent column filters to the displayed and exported rows.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Sorted pair result table assembled by render_pairs().
+    filter_key : str
+        Report identifier used to keep live and demo selections separate.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Example selecting Both targets: DataFrame({"Coverage": ["Both targets"]}).
+    """
+    keep = pd.Series(True, index=table.index)
+    with st.expander("Filter result columns"):
+        columns = st.columns(3)
+        names = table.columns.drop("Pathway")
+        # Offer every value from the current pathway and gene search.
+        for index, name in enumerate(names):
+            values = table[name]
+            options = sorted(values.dropna().unique().tolist())
+            if values.isna().any():
+                options.append("Unavailable")
+            selected = columns[index % len(columns)].multiselect(
+                name, options, key=f"{filter_key}:filter:{name}",
+                placeholder="All values",
+            )
+            if selected:
+                keep &= values.isin(selected) | (
+                    values.isna() & ("Unavailable" in selected)
+                )
+    return table.loc[keep]
 
 
 def ranking_columns(ranking):
@@ -341,9 +411,13 @@ def render_review(jobs, report, screen_id, busy):
         st.info("Run a live screen to choose pairs for conjugation review.")
         return
     covered = {pair["pair_id"]: pair for pair in report["pairs"] if pair["coverage"] == "both"}
+    if not covered:
+        st.info("This screen has no pairs with a degrader match for both targets.")
+        return
     selected = st.multiselect(
         "Fully covered pairs", covered, format_func=lambda key: pair_label(covered[key]),
         max_selections=10, key=f"review:{screen_id}",
+        help="Each target must have at least one degrader match.",
     )
     if st.button("Run conjugation review", type="primary", disabled=busy or not selected):
         submit(jobs, "review", {"screen_id": screen_id, "pair_ids": selected})
@@ -367,7 +441,8 @@ def main():
     st.title("DualTarget screening")
     st.caption("Research workspace for target pair screening and conjugation review")
     with st.expander(
-        "Which pathway should I choose?", expanded="active_screen_id" not in st.session_state,
+        "Which pathway should I choose?",
+        expanded=not st.session_state.get("screen_started", False),
     ):
         st.html(APP_DIR / "static" / "pathway-guide.html")
     busy = "pending" in st.session_state
@@ -391,22 +466,37 @@ def main():
             st.warning("Could not load the host data bundle. The saved demo is available.")
             jobs, local, _ = workspace(data_dir, None, "", None)
     render_screen(jobs, local, busy, local_mode)
-    if busy:
-        search_progress(jobs)
-    if st.session_state.get("job_error"):
-        st.error(st.session_state.job_error)
+    pending_kind = st.session_state.get("pending_kind")
+    error_kind, error = st.session_state.get("job_error", (None, None))
     screen_id = st.session_state.get("active_screen_id")
-    mode = st.radio(
-        "Report", ["Live results", "Saved MEL demo"] if screen_id else ["Saved MEL demo"],
-        horizontal=True, label_visibility="collapsed",
+    report = st.session_state.get("live_report")
+    pairs_tab, review_tab = st.tabs(
+        ["Pair report", "Conjugation review"], key="report_tab", on_change="rerun",
     )
-    demo = mode == "Saved MEL demo"
-    report = demo_report() if demo else st.session_state.live_report
-    pairs_tab, review_tab = st.tabs(["Pair report", "Conjugation review"])
     with pairs_tab:
-        render_pairs(report, demo)
+        if pending_kind == "screen":
+            search_progress(jobs)
+        elif error_kind == "screen":
+            st.error(error)
+        if report:
+            render_pairs(report, demo=False)
+        if st.session_state.get("screen_started"):
+            demo_panel = st.expander(
+                "Saved MEL demo", key="saved_demo", on_change="rerun",
+            )
+            if demo_panel.open:
+                with demo_panel:
+                    render_pairs(demo_report(), demo=True)
+        else:
+            render_pairs(demo_report(), demo=True)
     with review_tab:
-        render_review(jobs, report, None if demo else screen_id, busy)
+        if pending_kind == "review":
+            search_progress(jobs)
+        elif error_kind == "review":
+            st.error(error)
+        elif "review_report" in st.session_state:
+            st.success("Conjugation review finished.")
+        render_review(jobs, report, screen_id, busy)
 
 
 if __name__ == "__main__":
