@@ -9,6 +9,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 import pandas as pd
+from requests import HTTPError
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
@@ -183,7 +184,10 @@ def render_screen(jobs, data_dir, busy, local_mode):
     limit = st.sidebar.number_input(
         "Candidates per pathway", min_value=1, max_value=MAX_CANDIDATES,
         key="screen_limit", disabled=busy,
-        help="Changing this value for the current screen reuses saved assessments and screens only newly added candidates.",
+        help=(
+            "This is the pre-safety limit for SL pairs and directed RIPTAC-like "
+            "orientations. Changing it reuses assessments for the current screen."
+        ),
     )
     run = st.sidebar.button("Run screen", type="primary",
                             disabled=busy or bool(missing))
@@ -215,7 +219,7 @@ def render_pairs(report, demo):
     if demo:
         st.caption(f"Saved MEL screen · {len(pairs)} example pairs shown below")
     columns = st.columns(3)
-    columns[0].metric("Eligible pairs", f'{report.get("eligible_count", len(pairs)):,}')
+    columns[0].metric("Unique eligible pairs", f'{report.get("eligible_count", len(pairs)):,}')
     covered = report.get("fully_covered_count", sum(pair["coverage"] == "both" for pair in pairs))
     columns[1].metric("Both targets covered", f"{covered:,}")
     shared = report.get("shared_count", sum(pair["shared_compounds"] > 0 for pair in pairs))
@@ -225,16 +229,31 @@ def render_pairs(report, demo):
     for warning in report.get("warnings", ()):
         st.warning(warning)
 
-    for pathway, counts in report.get("pathway_stats", {}).items():
+    pathway_stats = report.get("pathway_stats", {})
+    for pathway, counts in pathway_stats.items():
         unit = "orientations" if pathway == "RIPTAC-like" else "pairs"
+        unique = sum(
+            any(item["pathway"] == pathway for item in pair["assessments"])
+            for pair in pairs
+        )
+        passed = f'{counts["eligible"]:,} {unit} passed'
+        if unique < counts["eligible"]:
+            passed += f" across {unique:,} unique pairs"
         st.write(
             f'**{pathway} completed** · {counts["candidates"]:,} {unit} found · '
-            f'{counts["shortlisted"]:,} screened for safety · {counts["eligible"]:,} passed'
+            f'{counts["shortlisted"]:,} screened for safety · {passed}'
         )
         if pathway == "RIPTAC-like":
             st.caption(f'{counts["anchors"]:,} qualifying anchors · {counts["effectors"]:,} qualifying effectors')
             if not counts["candidates"]:
                 st.info("RIPTAC-like search completed with no anchor–effector orientations.")
+    passed_total = sum(counts["eligible"] for counts in pathway_stats.values())
+    if passed_total > len(pairs):
+        st.caption(
+            f"{passed_total:,} assessments passed safety and are grouped into "
+            f"{len(pairs):,} unique pairs. A pair can have both anchor–effector "
+            "orientations or results from both pathways."
+        )
     if not demo:
         with st.expander("How pairs are ranked"):
             st.markdown(
@@ -354,6 +373,9 @@ def render_pairs(report, demo):
         "dual-target-pairs.csv", "text/csv", key=f"{filter_key}:export",
     )
     if not demo:
+        render_pathway_assessments(
+            [matches[key] for key in table["Pair ID"]], assessment_pathway, filter_key,
+        )
         key = st.selectbox(
             "Inspect a pair", table["Pair ID"].tolist(),
             format_func=lambda key: pair_label(matches[key]),
@@ -380,6 +402,48 @@ def render_pairs(report, demo):
                     fields.append(f'Evidence tier {assessment["evidence_tier"]}')
                 st.write(" · ".join(filter(None, fields)))
                 show_pair_evidence(assessment)
+
+
+def render_pathway_assessments(pairs, pathway, filter_key):
+    """Show and export every eligible assessment behind the visible pair rows.
+
+    Parameters
+    ----------
+    pairs : list of dict
+        Visible pair rows from render_pairs(), with browser assessments.
+    pathway : str
+        Selected assessment pathway, or "All".
+    filter_key : str
+        Report identifier used to scope the download button.
+
+    Returns
+    -------
+    None
+        Example display: "Eligible pathway assessments (36)".
+    """
+    # Retain both directions of a pair as separate rows beneath the pair report.
+    rows = [
+        {
+            "Pair ID": pair["pair_id"],
+            "Pathway": item["pathway"],
+            "Shortlist rank": item["rank"],
+            "Anchor": item["anchor"],
+            "Effector": item["effector"],
+            "Pair score": ranking_columns(item.get("ranking"))["Pair score"],
+            "Score status": score_status(item.get("ranking")),
+        }
+        for pair in pairs for item in pair["assessments"]
+        if pathway == "All" or item["pathway"] == pathway
+    ]
+    if rows:
+        with st.expander(f"Eligible pathway assessments ({len(rows):,})"):
+            table = pd.DataFrame(rows)
+            st.dataframe(table, hide_index=True)
+            st.download_button(
+                "Export pathway assessments", table.to_csv(index=False),
+                "dual-target-assessments.csv", "text/csv",
+                key=f"{filter_key}:assessments_export",
+            )
 
 
 def show_pair_evidence(assessment):
@@ -581,6 +645,14 @@ def main():
             # Older loaders have no typed, credential-safe diagnostic.
             safe_error = getattr(cloud_data, "DataBundleError", ())
             detail = f" {error}" if isinstance(error, safe_error) else ""
+            if isinstance(error, HTTPError) and error.response is not None:
+                status = error.response.status_code
+                detail = f" The storage server returned HTTP {status}."
+                if status in (401, 403, 404):
+                    detail += (
+                        " Check that data_bundle.url points to the ZIP download "
+                        "and data_bundle.token can read that repository."
+                    )
             logging.warning("Cloud data provisioning failed (%s).%s",
                             type(error).__name__, detail)
             st.warning(f"Could not load the host data bundle.{detail} "
