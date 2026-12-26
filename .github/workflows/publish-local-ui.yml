@@ -1,0 +1,50 @@
+name: Publish Local UI v0.1.0 beta
+
+on:
+  push:
+    branches: [feature/UI]
+    paths:
+      - .github/workflows/publish-local-ui.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'cabsweb/cabs-ziwei-dualtarget-2026'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Assemble and verify the release ZIP
+        shell: bash
+        env:
+          RELEASE_TAG: local-ui-v0.1.0-beta
+          SOURCE_COMMIT: 7f673b586b18ddfe663ce1d768d11915a919934f
+          DATA_TAG: data-v0.1.0
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "${RELEASE_TAG}^{commit}")" = "$SOURCE_COMMIT"
+          bundle="$RUNNER_TEMP/dualtarget-local-ui-v0.1.0-beta"
+          mkdir -p "$bundle"
+          git archive "$RELEASE_TAG" | tar -xf - -C "$bundle"
+          git archive "$DATA_TAG" data SHA256SUMS | tar -xf - -C "$bundle"
+          cp README.md "$bundle/README.md"
+          {
+            printf '# Bundled data sources\n\nSee README.md for installation and additional live inputs.\n\n'
+            git show "${DATA_TAG}:README.md" | sed -n '/^| File |/,$p'
+          } > "$bundle/DATA_SOURCES.md"
+          (cd "$bundle" && sha256sum -c SHA256SUMS)
+          (cd "$RUNNER_TEMP" && zip -qr DualTarget-Local-UI-v0.1.0-beta.zip dualtarget-local-ui-v0.1.0-beta)
+          unzip -tq "$RUNNER_TEMP/DualTarget-Local-UI-v0.1.0-beta.zip"
+      - name: Publish the combined ZIP as a beta prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create local-ui-v0.1.0-beta "$RUNNER_TEMP/DualTarget-Local-UI-v0.1.0-beta.zip" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "DualTarget Local UI v0.1.0 beta" \
+            --notes "**Beta prerelease for testing and feedback.** Download the named ZIP for the source, launcher, MEL demo, and verified data snapshot. Python is required. Live screening requires additional provider datasets listed in the README. The source tag points to 7f673b5."

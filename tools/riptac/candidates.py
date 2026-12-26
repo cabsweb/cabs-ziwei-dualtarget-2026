@@ -23,6 +23,7 @@ from tools.specificity.features import build_protein_features
 CANDIDATE_FIELDS = (
     "ensembl_id", "gene_symbol", "is_specific", "is_dependent",
     "systemic_fold_change", "healthy_fold_change", "tumor_coverage",
+    "tumor_median_tpm",
     "median_gene_effect", "dependency_coverage", "protein_support",
 )
 
@@ -114,7 +115,10 @@ def candidate_records(frame, targets):
         Example: [{"ensembl_id": "ENSG00000000001", "uniprot_id": "P12345",
         "gene_symbol": "EXAMPLE", "is_specific": True}].
     """
-    rows = frame.loc[frame["ensembl_id"].isin(targets), list(CANDIDATE_FIELDS)]
+    # Older feature frames can lack median TPM, which leaves scoring provisional.
+    rows = frame.loc[frame["ensembl_id"].isin(targets)].reindex(
+        columns=CANDIDATE_FIELDS
+    )
     records = rows.astype(object).where(rows.notna(), None).to_dict("records")
     for record in records:
         target = targets[record["ensembl_id"]]
@@ -190,7 +194,7 @@ def spatially_scored_pairs(anchors, effectors, cancer_id, data_dir, evidence):
 
 def rank_riptac_pairs(cancer, data_dir, *, limit=20,
                       specificity_thresholds=None, dependency_thresholds=None,
-                      anchor_tpm=10.0, effector_tpm=10.0):
+                      anchor_tpm=10.0, effector_tpm=10.0, progress=None):
     """Screen one cancer and return the highest-ranked orientations.
 
     Parameters
@@ -205,6 +209,8 @@ def rank_riptac_pairs(cancer, data_dir, *, limit=20,
         Runtime overrides passed to build_protein_features().
     anchor_tpm, effector_tpm : float
         Model expression thresholds passed to assess_coexpression().
+    progress : callable or None, optional
+        Receives occasional progress messages during ranking.
 
     Returns
     -------
@@ -215,6 +221,8 @@ def rank_riptac_pairs(cancer, data_dir, *, limit=20,
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("limit must be a positive integer")
     code = cancer["cancer_id"].strip().upper()
+    if progress:
+        progress("Loading RIPTAC-like expression and dependency evidence")
     features = build_protein_features(
         cancer, data_dir, specificity_thresholds=specificity_thresholds,
         dependency_thresholds=dependency_thresholds,
@@ -242,6 +250,8 @@ def rank_riptac_pairs(cancer, data_dir, *, limit=20,
     if not count:
         return report
 
+    if progress:
+        progress(f"Ranking {count:,} RIPTAC-like orientations")
     evidence = load_localization(targets, data_dir)
     pairs = spatially_scored_pairs(
         anchors, effectors, code, data_dir, evidence
@@ -262,7 +272,9 @@ def rank_riptac_pairs(cancer, data_dir, *, limit=20,
     effect_threshold = dependency_settings(
         data_dir, dependency_thresholds
     )["gene_effect"]
-    for pair in shortlist:
+    for number, pair in enumerate(shortlist, 1):
+        if progress:
+            progress(f"Checking RIPTAC-like model evidence ({number:,}/{len(shortlist):,})")
         pair["coexpression"] = assess_coexpression(
             pair["anchor"], pair["effector"], cancer, data_dir,
             anchor_tpm=anchor_tpm, effector_tpm=effector_tpm,

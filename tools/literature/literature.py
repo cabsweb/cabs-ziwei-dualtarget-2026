@@ -825,7 +825,7 @@ def _collect_publication(index, records, article, query):
     index.update(dict.fromkeys(record["identifiers"], key))
 
 
-def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_smarts):
+def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_smarts, announce):
     """Search one fully covered pair and report leads with traceable evidence.
 
     Parameters
@@ -838,6 +838,8 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
         Maximum selected compound records per target.
     scaffold_smarts : dict
         Optional product motifs keyed by degrader report compound ID.
+    announce : callable
+        Pair-specific status callback supplied by search_literature().
 
     Returns
     -------
@@ -846,6 +848,7 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
         "literature_status": "no_relevant_work_identified", "publications": [],
         "reactions": []}.
     """
+    announce("Checking compound identities and structures")
     selected = _ordered_compounds(pair, compounds, compound_limit)
     selected_ids = list(dict.fromkeys(selected[0] + selected[1]))
     names = {}
@@ -864,6 +867,7 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
         names[key] = [compound.get("compound_name"), unique.get("Title"),
                       *(compound.get("names") or [])]
 
+    announce("Searching publications and following citations")
     query_plan = _candidate_queries(pair, selected, names, targets)
     index = {}
     records = {}
@@ -900,6 +904,7 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
             _collect_publication(index, records, article, query)
 
     # Search original patent descriptions by public numbers attached to a hit.
+    announce("Looking up patent records")
     patents = {}
     for field, keys in zip(("target_a", "target_b"), selected):
         accession = pair[field]["uniprot_id"]
@@ -943,6 +948,7 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
          pair[field].get("protein_name"), *(pair[field].get("aliases") or [])]
         for field in ("target_a", "target_b")
     ]
+    announce("Checking publications and patents for relevant passages")
     publications = []
     full_text_count = 0
     exclusions = {"reviews": 0, "other_publication_types": 0, "no_reaction_passage": 0}
@@ -1000,6 +1006,7 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
     # Search both motifs first, then scaffold-level chemistry independently.
     # A co-match is a structural lead. The reaction record supplies the context
     # needed to verify attachment details and experimental relevance.
+    announce("Searching reaction records for structural leads")
     motifs = {key: scaffold_smarts.get(key) or structures[key]
               for key in selected_ids}
     reaction_queries = []
@@ -1023,6 +1030,7 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
             reactions.extend(rows)
 
     # Share one reaction record across matching queries and keep each basis.
+    announce("Combining evidence and removing duplicate reaction records")
     reactions_by_id = {}
     for reaction in reactions:
         identifier = reaction["reaction_id"]
@@ -1061,7 +1069,7 @@ def _review_pair(pair, compounds, targets, sources, compound_limit, scaffold_sma
 
 def search_literature(
     degrader_report, *, compound_limit=2, result_limit=10, pair_limit=None,
-    pair_ids=None, scaffold_smarts=None, session=None,
+    pair_ids=None, scaffold_smarts=None, session=None, progress=None,
 ):
     """Review published conjugation precedents for fully covered pairs.
 
@@ -1082,6 +1090,9 @@ def search_literature(
     session : requests.Session or None, optional
         Caller-provided HTTP session, including for offline verification.
         A null value creates a session owned by this function.
+    progress : callable or None, optional
+        Receives status messages such as
+        "Pair 1 of 2 (P12345:Q67890) · Looking up patent records".
 
     Returns
     -------
@@ -1124,11 +1135,33 @@ def search_literature(
             session = requests.Session()
         try:
             sources = _Sources(session, result_limit)
-            for pair in selected:
+            for number, pair in enumerate(selected, 1):
+                prefix = f'Pair {number} of {len(selected)} ({pair["pair_id"]})'
+
+                def announce(stage, prefix=prefix):
+                    """Forward an active pair's stage to the progress callback.
+
+                    Parameters
+                    ----------
+                    stage : str
+                        Status emitted by _review_pair().
+                    prefix : str
+                        Pair position and ID from this search_literature() run.
+
+                    Returns
+                    -------
+                    None
+                        Example message: "Pair 1 of 2 (P1:P2) · Looking up patent records".
+                    """
+                    if progress is not None:
+                        progress(f"{prefix} · {stage}")
+
                 results.append(_review_pair(
                     pair, degrader_report["compounds"], degrader_report["targets"],
-                    sources, compound_limit, scaffold_smarts or {},
+                    sources, compound_limit, scaffold_smarts or {}, announce,
                 ))
+            if progress is not None:
+                progress("Preparing the conjugation review report")
         finally:
             if own_session:
                 session.close()

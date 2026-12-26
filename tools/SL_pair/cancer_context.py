@@ -129,6 +129,7 @@ def rank_sl_pairs(
     *,
     association_lookup: Callable[[str], dict | None] | None = None,
     data_dir: str | Path | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> list[dict]:
     """Annotate and rank pairs from merge_synergy without mutating inputs.
 
@@ -148,6 +149,8 @@ def rank_sl_pairs(
     data_dir : str or pathlib.Path, optional
         Output directory of tools.data_processors. When supplied, assess
         both targets using the processed Xena cohort for the query cancer.
+    progress : callable or None, optional
+        Receives occasional progress messages during ranking.
 
     Returns
     -------
@@ -196,8 +199,11 @@ def rank_sl_pairs(
         if association_lookup is None else association_lookup
     )
     cache = {}
+    specificity = {}
     ranked = []
-    for pair in pairs:
+    for number, pair in enumerate(pairs, 1):
+        if progress and (number == 1 or number % 250 == 0):
+            progress(f"Ranking SL pairs ({number:,}/{len(pairs):,})")
         # Rank the evidence attached to each matched model.
         matches = []
         reported_lines = False
@@ -284,13 +290,16 @@ def rank_sl_pairs(
             "best_partner_association_score": best_score,
         }}
         if cohort is not None:
-            # Keep both assessments and promote only confirmed pairs.
-            expression_a = assess_specificity(
-                pair["target_a"], cancer, data_dir, cohort=cohort
-            )
-            expression_b = assess_specificity(
-                pair["target_b"], cancer, data_dir, cohort=cohort
-            )
+            # Reuse genes shared by several pairs while keeping both assessments.
+            for side in ("target_a", "target_b"):
+                target = pair[side]
+                gene_id = target.get("ensembl_id")
+                if gene_id not in specificity:
+                    specificity[gene_id] = assess_specificity(
+                        target, cancer, data_dir, cohort=cohort
+                    )
+            expression_a = specificity[pair["target_a"].get("ensembl_id")].copy()
+            expression_b = specificity[pair["target_b"].get("ensembl_id")].copy()
             decisions = (
                 expression_a["is_specific"], expression_b["is_specific"],
             )

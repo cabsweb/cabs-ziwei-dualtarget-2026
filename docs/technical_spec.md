@@ -131,7 +131,7 @@ The ranked report includes pool sizes, the count of orientations considered, and
 | classify_maturity             | Literature evidence                         | Prior research status                                                           |
 | assess_compound_availability  | Compound                                    | Known structure, supplier or reported synthesis                                 |
 | classify_candidates           | Pair evidence                               | Categories A–G (see workflow.md)                                                |
-| rank_pairs                    | Eligible candidates and evidence            | Ranked research opportunities                                                   |
+| `tools/ranking/scoring.py` · `rank_pairs(degrader_report)` | Report from `search_candidate_degraders()` | Candidates sorted by their best assessment. Each SL record and RIPTAC-like orientation retains its own component values, weighted score, assessed weight, and provisional status. |
 | run_screen                    | Cancer query                                | Final report with source references                                             |
 
 Execution order:
@@ -193,7 +193,7 @@ Use configurable pseudocounts for fold-change calculations and preserve missing 
 
 ### Notes
 
-Numerical ranking weights are not finalized. Do not interpret missing evidence as evidence of safety or novelty.
+The current beta uses the weights and normalization in [Pair scoring](workflow.md#pair-scoring). Do not interpret missing evidence as evidence of safety or novelty.
 
 ## Shared protein identifier resolution
 
@@ -306,8 +306,15 @@ dualtarget/
       degraders.py
     literature/           # Conjugation literature and reaction precedents
       literature.py
-    ranking/              # Planned
-      scoring.py
+    ranking/
+      scoring.py          # Weighted assessments and final pair order
+    web/
+      static/             # Javascript styles and settings
+      app.py
+      cloud_data.py
+      jobs.py
+      requirements.py     # Streamlit dependencies
+      streamlit_app.py    # Streamlit deployment setup
   tests/
     cancer_resolution/
       __init__.py
