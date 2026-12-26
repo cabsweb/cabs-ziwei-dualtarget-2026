@@ -5,7 +5,7 @@
 
 ## Local deployment
 
-1. [Download DualTarget Local UI v0.1.0 beta](https://github.com/cabsweb/cabs-ziwei-dualtarget-2026/releases/tag/local-ui-v0.1.0-beta) and unzip it. The archive includes the source code, launcher, MEL demo, and verified data files in their expected locations.
+1. [Download DualTarget Local UI v1.0](https://github.com/cabsweb/cabs-ziwei-dualtarget-2026/releases/tag/v1.0) and unzip it. The archive includes the source code, launcher, MEL demo, and verified data files in their expected locations.
 2. Open a terminal in the extracted folder that contains this README. Have Python 3.10 or later installed. Python 3.12 is recommended.
 3. Run the commands for your operating system. The dependency install needs internet access the first time.
 
