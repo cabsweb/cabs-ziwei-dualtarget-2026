@@ -37,7 +37,7 @@ The Streamlit pair report shows how many candidates each selected pathway found 
 
 ### Cloud deployment
 
-Go to [dualtarget.streamlit.app](https://dualtarget-davidhe.streamlit.app/)and try it yourself!
+Go to [dualtarget.streamlit.app](https://dualtarget-davidhe.streamlit.app/) and try it yourself!
 
 The saved MEL demo opens without host datasets. It includes summary counts and 20 example pair identifiers from the saved screen. Datasets are hosted in huggingface. The sidebar lists missing files. Local operators can point `DUALTARGET_DATA_DIR` to an existing data directory.
 

@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.web import cloud_data
 from tools.web.app import DATA_GROUPS, summarize_pair
-from tools.web.cloud_data import DataBundleError, provision_data
 from tools.web.jobs import Jobs, MAX_CANDIDATES, ONTOLOGY
 from tools.web.launch_local import load_data_dir, save_data_dir
 from tools.ranking.scoring import assessment_sort_key
@@ -55,7 +55,7 @@ def workspace(data_dir, url, checksum, _token):
     tuple
         Example: (Jobs(...), Path("data"), None) for an operator-owned directory.
     """
-    bundle = provision_data(url, checksum, ALLOWED, _token) if url else None
+    bundle = cloud_data.provision_data(url, checksum, ALLOWED, _token) if url else None
     local = Path(bundle.name) / "data" if bundle else data_dir
     return Jobs(local, local / "saved_report.json"), local, bundle
 
@@ -571,22 +571,20 @@ def main():
         except StreamlitSecretNotFoundError:
             config = {}
         data_dir = Path(os.getenv("DUALTARGET_DATA_DIR", str(ROOT / "data"))).resolve()
+        if config and not config.get("url"):
+            st.warning("Add data_bundle.url to Streamlit Secrets to enable live screening.")
         try:
-            if config and not config.get("url"):
-                raise DataBundleError("Add data_bundle.url to Streamlit Secrets.")
             jobs, local, _ = workspace(
                 data_dir, config.get("url"), config.get("sha256", ""), config.get("token"),
             )
-        except DataBundleError as error:
-            # These messages omit URLs and credentials by construction.
-            logging.warning("Cloud data provisioning failed: %s", error)
-            st.warning(f"Could not load the host data bundle. {error} "
-                       "The saved demo is available.")
-            jobs, local, _ = workspace(data_dir, None, "", None)
         except Exception as error:
-            # Keep the saved demo usable and avoid writing signed URLs to app logs.
-            logging.warning("Cloud data provisioning failed (%s)", type(error).__name__)
-            st.warning("Could not load the host data bundle. The saved demo is available.")
+            # Older loaders have no typed, credential-safe diagnostic.
+            safe_error = getattr(cloud_data, "DataBundleError", ())
+            detail = f" {error}" if isinstance(error, safe_error) else ""
+            logging.warning("Cloud data provisioning failed (%s).%s",
+                            type(error).__name__, detail)
+            st.warning(f"Could not load the host data bundle.{detail} "
+                       "The saved demo is available.")
             jobs, local, _ = workspace(data_dir, None, "", None)
     render_screen(jobs, local, busy, local_mode)
     pending_kind = st.session_state.get("pending_kind")
