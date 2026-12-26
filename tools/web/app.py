@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from .jobs import Jobs
+from .jobs import Jobs, MAX_CANDIDATES
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +41,7 @@ DATA_GROUPS = {
 }
 
 
-def summarize_pair(pair, compounds):
+def summarize_pair(pair, compounds, lookups=None):
     """Extract the fields needed to browse a pair.
 
     Parameters
@@ -50,6 +50,8 @@ def summarize_pair(pair, compounds):
         One pair entry from search_candidate_degraders().
     compounds : dict
         The compound index from the same search_candidate_degraders() report.
+    lookups : dict or None
+        Optional per-target catalog evidence from search_candidate_degraders().
 
     Returns
     -------
@@ -62,29 +64,73 @@ def summarize_pair(pair, compounds):
     for key, label in (("sl_pairs", "SL"), ("riptac_orientations", "RIPTAC-like")):
         for entry in pair.get(key, ()):
             safety = entry.get("safety") or {}
+            context = entry.get("cancer_context") or {}
+            expression = entry.get("expression_specificity") or {}
+            anchor = entry.get("anchor") or {}
+            effector = entry.get("effector") or {}
+            targets_with_expression = ([(anchor, anchor)] if anchor else [
+                (entry.get(side) or {}, expression.get(side) or {})
+                for side in ("target_a", "target_b")
+            ])
+            expression_rows = [
+                {"gene": identity.get("gene_symbol") or identity.get("uniprot_id"),
+                 **{field: target.get(field) for field in (
+                    "tumor_median_tpm", "tumor_coverage", "healthy_fold_change",
+                    "systemic_fold_change", "specificity_status",
+                )}}
+                for identity, target in targets_with_expression
+            ]
+            interactions = []
+            for record in entry.get("evidence", ()):
+                if record.get("synergy_score") is not None:
+                    interactions.append({field: record.get(field) for field in (
+                        "cell_line", "depmap_id", "synergy_score", "score_method", "fdr",
+                    )})
             assessments.append({
                 "pathway": label,
                 "rank": entry.get("pathway_rank"),
                 "score": safety.get("safety_score"),
                 "status": safety.get("evidence_status"),
                 "ranking": entry.get("ranking"),
-                "anchor": (entry.get("anchor") or {}).get("gene_symbol"),
-                "effector": (entry.get("effector") or {}).get("gene_symbol"),
+                "anchor": anchor.get("gene_symbol"),
+                "effector": effector.get("gene_symbol"),
+                "evidence_tier": context.get("tier") if not anchor else entry.get("biological_tier"),
+                "expression": expression_rows,
+                "interactions": interactions,
+                "median_gene_effect": effector.get("median_gene_effect"),
+                "dependency_coverage": effector.get("dependency_coverage"),
             })
 
-    # Degrader names and counts travel to the browser without the raw evidence.
+    # Keep the browser summary bounded to the first five matched compounds.
     targets = []
     for side in ("a", "b"):
         target = pair[f"target_{side}"]
         identifiers = pair.get(f"compound_ids_{side}", [])
+        matches = (lookups or {}).get(target["uniprot_id"], {}).get("matches", {})
+        compound_evidence = []
+        for compound_id in identifiers[:5]:
+            if compound_id not in compounds:
+                continue
+            measurements = []
+            for record in matches.get(compound_id, ()):
+                measurements.extend(
+                    f'{activity["activity_type"]} {activity["value"]}'
+                    for activity in record.get("activities", ())
+                    if activity.get("is_degradation") and activity.get("value")
+                )
+                assay = (record.get("curated_evidence") or {}).get("activity_assay")
+                if assay:
+                    measurements.append(assay)
+            compound_evidence.append({
+                "name": compounds[compound_id].get("compound_name") or compound_id,
+                "measurements": list(dict.fromkeys(measurements))[:5],
+            })
         targets.append({
             "gene": target.get("gene_symbol") or target["uniprot_id"],
             "accession": target["uniprot_id"],
             "compound_count": len(identifiers),
-            "compound_names": [
-                compounds[key].get("compound_name") or key
-                for key in identifiers[:5] if key in compounds
-            ],
+            "compound_names": [row["name"] for row in compound_evidence],
+            "compound_evidence": compound_evidence,
         })
     return {
         "pair_id": pair["pair_id"], "cancer_id": pair["cancer_id"],
@@ -249,8 +295,8 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                     raise ValueError("Enter a cancer name or OncoTree code.")
                 if pathway not in ("SL", "RIPTAC-like", "both"):
                     raise ValueError("Choose a discovery pathway.")
-                if type(limit) is not int or not 1 <= limit <= 50:
-                    raise ValueError("Choose between 1 and 50 candidates per pathway.")
+                if type(limit) is not int or not 1 <= limit <= MAX_CANDIDATES:
+                    raise ValueError(f"Choose between 1 and {MAX_CANDIDATES} candidates per pathway.")
                 request = {"cancer": cancer.strip(), "pathway": pathway, "limit": limit}
             else:
                 ids = request.get("pair_ids")

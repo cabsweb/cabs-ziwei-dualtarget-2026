@@ -83,9 +83,17 @@ class LiteratureSearchTest(TestCase):
         """Keep identifiers, provenance, motifs, and full-text evidence."""
         session = Mock()
         session.request.side_effect = self.request
+        stages = []
         result = search_candidate_literature(
-            self.report, session=session, scaffold_smarts={"c1": "[#6][#8]"}
+            self.report, session=session, scaffold_smarts={"c1": "[#6][#8]"},
+            progress=stages.append,
         )
+        self.assertEqual(
+            stages[0],
+            "Pair 1 of 1 (P12345:Q67890) · Checking compound identities and structures",
+        )
+        self.assertTrue(any("Searching reaction records" in stage for stage in stages))
+        self.assertEqual(stages[-1], "Preparing the conjugation review report")
         self.assertEqual(result["searched_count"], 1)
         pair, = result["pairs"]
         self.assertEqual(pair["pair_id"], "P12345:Q67890")
