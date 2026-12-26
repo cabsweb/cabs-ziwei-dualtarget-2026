@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.web.app import DATA_GROUPS, summarize_pair
-from tools.web.cloud_data import provision_data
+from tools.web.cloud_data import DataBundleError, provision_data
 from tools.web.jobs import Jobs, MAX_CANDIDATES, ONTOLOGY
 from tools.web.launch_local import load_data_dir, save_data_dir
 from tools.ranking.scoring import assessment_sort_key
@@ -572,9 +572,17 @@ def main():
             config = {}
         data_dir = Path(os.getenv("DUALTARGET_DATA_DIR", str(ROOT / "data"))).resolve()
         try:
+            if config and not config.get("url"):
+                raise DataBundleError("Add data_bundle.url to Streamlit Secrets.")
             jobs, local, _ = workspace(
                 data_dir, config.get("url"), config.get("sha256", ""), config.get("token"),
             )
+        except DataBundleError as error:
+            # These messages omit URLs and credentials by construction.
+            logging.warning("Cloud data provisioning failed: %s", error)
+            st.warning(f"Could not load the host data bundle. {error} "
+                       "The saved demo is available.")
+            jobs, local, _ = workspace(data_dir, None, "", None)
         except Exception as error:
             # Keep the saved demo usable and avoid writing signed URLs to app logs.
             logging.warning("Cloud data provisioning failed (%s)", type(error).__name__)
